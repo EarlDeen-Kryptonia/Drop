@@ -24,7 +24,7 @@ export async function pickupSettings(db: Client): Promise<PickupSettings> {
 
 const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
-async function hashCode(code: string, salt: string, rideId: number): Promise<string> {
+export async function hashCode(code: string, salt: string, rideId: number): Promise<string> {
   return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:${rideId}:${code}`)));
 }
 

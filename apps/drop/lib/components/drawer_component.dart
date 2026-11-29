@@ -4,7 +4,10 @@ import '../drop/screens/drop_help_screen.dart';
 import '../drop/screens/drop_sounds_screen.dart';
 
 import '../manage_imports.dart';
+import 'DropMenuSpec.dart';
+import 'DropMenuWidgets.dart';
 import 'ModeSwitchTile.dart';
+import '../screens/CourierOrderScreen.dart';
 import '../drop/design/drop_theme.dart';
 
 class DrawerComponent extends StatefulWidget {
@@ -17,165 +20,135 @@ class DrawerComponent extends StatefulWidget {
 }
 
 class _DrawerComponentState extends State<DrawerComponent> {
+  /// Names the app already translates keep their translation; the rest are plain English like the rest of the new screens.
+  String _title(MenuLeaf leaf) {
+    switch (leaf.id) {
+      case 'rides':
+        return language.rides;
+      case 'scheduled':
+        return language.schedule_list_title;
+      case 'wallet':
+      case 'wallet_hub':
+        return language.wallet;
+      case 'emergency':
+        return language.emergencyContacts;
+      case 'refer':
+        return language.refer_and_earn;
+      case 'rewards':
+        return language.earned_reward;
+      case 'faq':
+        return language.lblfaq;
+      case 'settings_hub':
+        return language.settings;
+      case 'logout':
+        return language.logOut;
+    }
+    return leaf.title;
+  }
+
+  /// Opens one destination. Used by the menu rows and by the short lists they open.
+  void _open(BuildContext context, MenuLeaf leaf) {
+    const slide = PageRouteAnimation.Slide;
+    switch (leaf.id) {
+      case 'profile':
+        launchScreen(context, EditProfileScreen(), pageRouteAnimation: slide);
+        break;
+      case 'rides':
+        launchScreen(context, const DropTripsScreen(driver: false), pageRouteAnimation: slide);
+        break;
+      case 'scheduled':
+        launchScreen(context, ScheduleRideListScreen(), pageRouteAnimation: slide);
+        break;
+      case 'reviews':
+        launchScreen(context, ReviewsScreen(), pageRouteAnimation: slide);
+        break;
+      case 'wallet':
+        launchScreen(context, WalletScreen(), pageRouteAnimation: slide);
+        break;
+      case 'coins':
+        launchScreen(context, CoinWalletListScreen(), pageRouteAnimation: slide);
+        break;
+      case 'rewards':
+        launchScreen(context, RewardListScreen(), pageRouteAnimation: slide);
+        break;
+      case 'courier':
+        launchScreen(context, const CourierOrderScreen(), pageRouteAnimation: slide);
+        break;
+      case 'emergency':
+        launchScreen(context, EmergencyContactScreen(), pageRouteAnimation: slide);
+        break;
+      case 'call_112':
+        launchUrl(Uri.parse('tel:112'));
+        break;
+      case 'refer':
+        launchScreen(context, ReferEarnScreen(), pageRouteAnimation: slide);
+        break;
+      case 'help':
+        launchScreen(context, DropHelpScreen(), pageRouteAnimation: slide);
+        break;
+      case 'faq':
+        launchScreen(context, FAQScreen(), pageRouteAnimation: slide);
+        break;
+      case 'settings':
+        launchScreen(context, SettingScreen(), pageRouteAnimation: slide);
+        break;
+      case 'tones':
+        launchScreen(context, const DropSoundsScreen(), pageRouteAnimation: slide);
+        break;
+      case 'logout':
+        showConfirmDialogCustom(context, primaryColor: primaryColor, dialogType: DialogType.CONFIRMATION, title: language.areYouSureYouWantToLogoutThisApp, positiveText: language.yes, negativeText: language.no, onAccept: (v) async {
+          await appStore.setLoggedIn(true);
+          await Future.delayed(Duration(milliseconds: 500));
+          await logout();
+        });
+        break;
+    }
+  }
+
+  void _openEntry(MenuEntry entry) {
+    final nav = Navigator.of(context);
+    nav.pop(); // close the drawer
+    if (entry.isHub) {
+      launchScreen(nav.context, DropMenuHubScreen(title: _title(entry), items: entry.children, titleOf: _title, onSelect: _open), pageRouteAnimation: PageRouteAnimation.Slide);
+    } else {
+      _open(nav.context, entry);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Drawer(
       backgroundColor: DropTheme.card,
-      child: Stack(
-        children: [
-          SingleChildScrollView(
-            padding: EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(height: 35),
-                Padding(
-                  padding: EdgeInsets.only(right: 8),
-                  child: Observer(builder: (context) {
-                    return Row(
-                      children: [
-                        ClipRRect(
-                          borderRadius: radius(),
-                          child: commonCachedNetworkImage(appStore.userProfile.validate().validate(), height: 70, width: 70, fit: BoxFit.cover),
-                        ),
-                        SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(sharedPref.getString(FIRST_NAME).validate().capitalizeFirstLetter() + " " + sharedPref.getString(LAST_NAME).validate().capitalizeFirstLetter(), style: boldTextStyle()),
-                              SizedBox(height: 4),
-                              Text(appStore.userEmail, style: secondaryTextStyle()),
-                            ],
-                          ),
-                        ),
-                      ],
-                    );
-                  }),
-                ),
-                Divider(thickness: 1, height: 40),
-                ModeSwitchTile(target: 'driver'),
-                DrawerWidget(
-                  title: language.profile,
-                  iconData: ic_my_profile,
-                  onTap: () {
-                    Navigator.pop(context);
-                    launchScreen(context, EditProfileScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                  },
-                ),
-                // if (appStore.isScheduleRide == "1")
-                DrawerWidget(
-                  title: language.schedule_list_title,
-                  iconData: ic_schedule,
-                  paddingApply: true,
-                  onTap: () {
-                    Navigator.pop(context);
-                    launchScreen(context, ScheduleRideListScreen());
-                  },
-                ),
-                DrawerWidget(
-                    title: language.rides,
-                    iconData: ic_my_rides,
+      child: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                children: [
+                  Observer(builder: (context) => DropMenuHeader(
+                    name: '${sharedPref.getString(FIRST_NAME).validate().capitalizeFirstLetter()} ${sharedPref.getString(LAST_NAME).validate().capitalizeFirstLetter()}',
+                    photo: commonCachedNetworkImage(appStore.userProfile.validate(), height: 60, width: 60, fit: BoxFit.cover),
                     onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, const DropTripsScreen(driver: false), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    title: 'Reviews',
-                    iconData: ic_my_rides,
-                    onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, ReviewsScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    paddingApply: true,
-                    title: language.estimate,
-                    iconData: ic_estimate,
-                    onTap: () {
-                      Navigator.pop(context);
-                      widget.onClose?.call("openBottom");
-                    }),
-                DrawerWidget(
-                    title: language.wallet,
-                    iconData: ic_my_wallet,
-                    onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, WalletScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    title: language.emergencyContacts,
-                    iconData: ic_emergency_contact,
-                    onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, EmergencyContactScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    title: 'Help & complaints',
-                    iconData: ic_emergency_contact,
-                    onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, DropHelpScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    paddingApply: true,
-                    title: language.refer_and_earn,
-                    iconData: ic_earn,
-                    onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, ReferEarnScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    paddingApply: true,
-                    title: 'Drop Coin History',
-                    iconData: ic_earn,
-                    onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, CoinWalletListScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    paddingApply: true,
-                    title: language.earned_reward,
-                    iconData: ic_reward,
-                    onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, RewardListScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    paddingApply: true,
-                    title: language.lblfaq,
-                    iconData: ic_faq,
-                    onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, FAQScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    title: 'Tone settings',
-                    iconData: ic_setting,
-                    onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, const DropSoundsScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    title: language.settings,
-                    iconData: ic_setting,
-                    onTap: () {
-                      Navigator.pop(context);
-                      launchScreen(context, SettingScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                    }),
-                DrawerWidget(
-                    title: language.logOut,
-                    iconData: ic_logout,
-                    onTap: () async {
-                      await showConfirmDialogCustom(context, primaryColor: primaryColor, dialogType: DialogType.CONFIRMATION, title: language.areYouSureYouWantToLogoutThisApp, positiveText: language.yes, negativeText: language.no, onAccept: (v) async {
-                        await appStore.setLoggedIn(true);
-                        await Future.delayed(Duration(milliseconds: 500));
-                        await logout();
-                      });
-                    }),
-              ],
+                      final nav = Navigator.of(context);
+                      nav.pop();
+                      _open(nav.context, const MenuLeaf('profile', 'Profile', Icons.person_outline));
+                    },
+                  )),
+                  const SizedBox(height: 16),
+                  for (final entry in DropMenuSpec.passenger) ...[
+                    DropMenuRow(item: entry, title: _title(entry), onTap: () => _openEntry(entry)),
+                    const SizedBox(height: 4),
+                  ],
+                ],
+              ),
             ),
-          ),
-        ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: ModeSwitchTile(target: 'driver'),
+            ),
+          ],
+        ),
       ),
     );
   }

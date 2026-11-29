@@ -174,8 +174,10 @@ class RideApi {
     List<Map<String, dynamic>> stops = const [],
     Map<String, dynamic>? airport,
     Map<String, dynamic>? flight,
+    Map<String, dynamic>? courier,
   }) =>
       _post('ride/request', {
+        if (courier != null) 'courier': courier,
         if (airport != null) 'airport': airport,
         if (flight != null) 'flight': flight,
         'pickup': _point(pickupLat, pickupLng, pickupAddress),
@@ -249,6 +251,12 @@ class RideApi {
 
   /// Verify the passenger's four-digit pickup code before starting a ride.
   static Future<Map<String, dynamic>> verifyPickup(int id, String code) => _post('driver/rides/$id/verify-pickup', {'code': code});
+
+  /// Courier: Admin limits and the prohibited-items list shown to the sender before booking.
+  static Future<Map<String, dynamic>> courierInfo() => _get('ride/courier-info');
+
+  /// Courier driver: enter the recipient's four-digit delivery PIN. The server checks it and never sends it to the driver.
+  static Future<Map<String, dynamic>> verifyDelivery(int id, String pin) => _post('driver/rides/$id/verify-delivery', {'pin': pin});
 
   /// Driver: arrive at the next server-ordered additional stop.
   static Future<Map<String, dynamic>> arriveAtStop(int rideId, int stopId) =>

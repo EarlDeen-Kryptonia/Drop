@@ -14,6 +14,7 @@ import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { currencyInfo, userCurrency } from "../lib/currency";
 import { readBody, validationFailed } from "../lib/legacy";
 import { quoteRide, listRideTypes } from "../lib/ride-pricing";
+import { checkCourierLimits, courierInput, courierSettings, createCourierOrder, senderCourierView } from "../lib/courier";
 import { AIRPORT_COLS, AIRPORT_JOIN, airportFare, airportView, pickPriceRule } from "../lib/airports";
 import { loadFlightConfig, validateFlight } from "../lib/airport-flight";
 import { computeFare } from "../lib/fare";
@@ -47,6 +48,7 @@ const requestSchema = tripSchema.extend({
   payment_method: z.enum(["cash", "wallet", "card", "virtual_account"], { error: "Choose how you will pay." }),
   option_ids: z.array(z.coerce.number().int().positive()).max(20).default([]),
   flight: z.record(z.string(), z.unknown()).optional(),
+  courier: z.unknown().optional(),
 });
 
 const OPEN = ["searching", "accepted", "arrived", "in_progress"];
@@ -172,6 +174,20 @@ rideRoutes.post("/ride/request", ...mw, async (c) => {
   if (!q.ok) return c.json({ status: false, code: q.code, message: q.message }, 422);
   const type = q.ride_types.find((t) => t.id === p.data.service_id);
   if (!type) return c.json({ status: false, code: "ride_type_unavailable", message: "That ride type is not available for this trip right now." }, 422);
+
+  // DROP Courier: a delivery-category ride type needs the parcel details; other ride types must not carry them.
+  const isCourier = (await db.query("select category from app.services where id = $1", [type.id])).rows[0]?.category === "delivery";
+  let courier: ReturnType<typeof courierInput.parse> | null = null;
+  if (isCourier) {
+    if (p.data.airport) return validationFailed(c, { courier: ["Courier orders cannot be airport bookings."] });
+    const cp = courierInput.safeParse(p.data.courier ?? {});
+    if (!cp.success) return validationFailed(c, { courier: [cp.error.issues[0].message] });
+    const bad = checkCourierLimits(await courierSettings(db), cp.data, p.data.stops.length);
+    if (bad) return validationFailed(c, { [bad.field]: [bad.message] });
+    courier = cp.data;
+  } else if (p.data.courier !== undefined && p.data.courier !== null) {
+    return validationFailed(c, { courier: ["Parcel details only apply to DROP Courier."] });
+  }
   if (!type.payment_methods.includes(p.data.payment_method)) return validationFailed(c, { payment_method: ["That payment method is not available for this ride type."] });
 
   const chosen = [...new Set(p.data.option_ids)].map((id) => q.options.find((o) => o.id === id));
@@ -215,6 +231,7 @@ rideRoutes.post("/ride/request", ...mw, async (c) => {
       await db.query("insert into app.ride_request_stops (ride_request_id, sequence, lat, lng, address) values ($1,$2,$3,$4,$5)",
         [rideId, i + 1, stop.lat, stop.lng, stop.address ?? null]);
     }
+    if (courier) await createCourierOrder(db, c.env.SETTINGS_ENCRYPTION_KEY, rideId, courier);
     await db.query("commit");
     const row = (await db.query(`${RIDE_SELECT} where r.id = $1`, [rideId])).rows[0];
     pushLater(c, pushNearbyDrivers(db, c.env, rideId));
@@ -233,6 +250,12 @@ rideRoutes.post("/ride/request", ...mw, async (c) => {
   }
 });
 
+/** What the sender needs before booking a courier order: the Admin limits and the prohibited-items list. */
+rideRoutes.get("/ride/courier-info", ...mw, async (c) => {
+  const s = await courierSettings(c.get("db"));
+  return c.json({ status: true, data: { enabled: s.enabled, max_declared_value: s.max_declared_value, max_stops: s.max_stops, prohibited_items: s.prohibited_items } });
+});
+
 /** The passenger's open ride request, if any. */
 rideRoutes.get("/ride/current", ...mw, async (c) => {
   await expireStale(c);
@@ -241,7 +264,8 @@ rideRoutes.get("/ride/current", ...mw, async (c) => {
   if (data && !(await etaSettings(c.get("db"))).rider) data.eta = null;
   const pickup = data ? await riderPickupView(c.get("db"), c.env.SETTINGS_ENCRYPTION_KEY, data.id, String(data.status)) : null;
   const unread = data ? await chatUnread(c.get("db"), data.id, data.driver ? Number(data.driver.id) : null, c.get("user").id) : 0;
-  return c.json({ status: true, data: data ? { ...data, pickup_code: pickup, chat_unread: unread } : null });
+  const courier = data ? await senderCourierView(c.get("db"), c.env.SETTINGS_ENCRYPTION_KEY, data.id, String(data.status)) : null;
+  return c.json({ status: true, data: data ? { ...data, pickup_code: pickup, courier, chat_unread: unread } : null });
 });
 
 /** Cancel the open request. After a driver has accepted, a late cancellation can cost the ride type's cancellation fee. */

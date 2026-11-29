@@ -77,6 +77,12 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/rollback/20261212000001_safety_analytics_finance.down.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261212000001_safety_analytics_finance.sql
 
+      - name: Prove the courier migration is reversible (down, then up again)
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/rollback/20261213000001_courier.down.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261213000001_courier.sql
+
       - name: Start local Worker
         working-directory: worker
         run: |
@@ -137,6 +143,10 @@ jobs:
       - name: Run safety, analytics and finance integration test
         working-directory: worker
         run: node test/safety-analytics-smoke.mjs
+
+      - name: Run DROP Courier integration test
+        working-directory: worker
+        run: node test/courier-smoke.mjs
 
       - name: Worker logs on failure
         if: failure()

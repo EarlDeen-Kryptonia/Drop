@@ -18,6 +18,8 @@ import '../drop/services/drop_money.dart';
 import '../drop/widgets/drop_email_prompt.dart';
 import '../drop/widgets/drop_eta.dart';
 import '../drop/widgets/drop_pickup.dart';
+import '../drop/widgets/drop_courier.dart';
+import 'CourierOrderScreen.dart';
 import '../drop/screens/drop_bid_screen.dart';
 import '../drop/screens/drop_chat_screen.dart';
 import '../drop/widgets/drop_bid_ui.dart' show dropAskFare, dropBidSymbol;
@@ -144,6 +146,16 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
       MaterialPageRoute(builder: (_) => DropAirportScreen(pickup: pickup!, pickupAddress: pickupAddress, recents: recents)),
     );
     if (r != null && mounted) _setRide(r); // from here the booking is an ordinary ride: same tracking, OTP, wallet and receipts
+  }
+  Future<void> _openCourier() async {
+    if (pickup == null) {
+      await _locate();
+      if (pickup == null) return;
+    }
+    final r = await Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute(builder: (_) => CourierOrderScreen(pickupLat: pickup!.latitude, pickupLng: pickup!.longitude, pickupAddress: pickupAddress)),
+    );
+    if (r != null && r.isNotEmpty && mounted) _setRide(r); // from here the order is an ordinary ride: same tracking, wallet and receipts
   }
   int _lastTransferId = -1; // -1: not read yet, so the first look never rings for old transfers
 
@@ -1159,6 +1171,24 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
                     ),
                   ),
                 ],
+                const SizedBox(height: 10),
+                Material(
+                  color: DropTheme.cardAlt,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: _openCourier,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      child: Row(children: [
+                        Icon(Icons.inventory_2_outlined, color: primaryColor),
+                        const SizedBox(width: 14),
+                        const Expanded(child: Text('Send a parcel', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                        Icon(Icons.chevron_right, color: DropTheme.muted),
+                      ]),
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 6),
                 for (final r in recents) _recentTile(r, onTap: () => _goToRecent(r)),
               ],
@@ -1375,6 +1405,10 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
       if (r['pickup_code'] is Map && (r['pickup_code'] as Map)['code'] != null) ...[
         const SizedBox(height: 12),
         DropPickupCodeCard(code: '${(r['pickup_code'] as Map)['code']}'),
+      ],
+      if (r['courier'] is Map && (r['courier'] as Map)['delivery_pin'] != null) ...[
+        const SizedBox(height: 12),
+        DropDeliveryPinCard(pin: '${(r['courier'] as Map)['delivery_pin']}', recipientName: (r['courier'] as Map)['recipient_name']?.toString()),
       ],
       if (driver.isNotEmpty) ...[
         const SizedBox(height: 12),

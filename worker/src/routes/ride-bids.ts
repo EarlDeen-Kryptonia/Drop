@@ -279,6 +279,7 @@ rideBidRoutes.post("/ride/bids", ...riderMw, async (c) => {
   const type = q.ride_types.find((t) => t.id === p.data.service_id);
   if (!type) return fail(c, 422, "ride_type_unavailable", "That ride type is not available for this trip right now.");
   if (!type.payment_methods.includes(p.data.payment_method)) return validationFailed(c, { payment_method: ["That payment method is not available for this ride type."] });
+  if (type.category === "delivery") return fail(c, 422, "courier_no_bids", "DROP Courier is booked at the quoted price. Fare bidding is not available for parcels.");
 
   const chosen = [...new Set(p.data.option_ids)].map((id) => q.options.find((o) => o.id === id));
   if (chosen.some((o) => !o)) return validationFailed(c, { option_ids: ["One of the extras is not available."] });

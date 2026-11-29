@@ -107,6 +107,8 @@ adminRideRoutes.post("/admin/order-ride", ...guard("ride_order add"), async (c) 
   const type = q.ride_types.find((t) => t.id === d.service_id);
   if (!type) return c.json({ status: false, code: "ride_type_unavailable", message: "That ride type is not available for this trip right now." }, 422);
   if (!type.payment_methods.includes(d.payment_method)) return validationFailed(c, { payment_method: ["That payment method is not available for this ride type."] });
+  if ((await db.query("select 1 from app.services where id = $1 and category = 'delivery'", [type.id])).rowCount)
+    return validationFailed(c, { service_id: ["DROP Courier orders need parcel details and are booked by the sender in the app."] });
 
   const chosen = [...new Set(d.option_ids)].map((id) => q.options.find((o) => o.id === id));
   if (chosen.some((o) => !o)) return validationFailed(c, { option_ids: ["One of the extras is not available."] });
