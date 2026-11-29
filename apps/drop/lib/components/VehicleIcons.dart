@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 
+import '../widgets/drop_car_marker.dart' show DropCarIcon;
+
 /// Vehicle pictures for the map. Built-in pictures ship with the app; an admin can replace any of them
 /// (or add more) in the Admin panel. Every picture, whatever its source or size, is resized here to the same
 /// square so Google Maps, MapLibre and OpenStreetMap all draw it identically.
@@ -55,6 +57,12 @@ class VehicleIcons {
       try {
         final r = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 8));
         if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) raw = r.bodyBytes;
+      } catch (_) {}
+    }
+    // The standard car is the Drop car, drawn in code (the same one as the loader), unless an admin uploaded another.
+    if (raw == null && key == 'car') {
+      try {
+        return await DropCarIcon.png(logical: logical, pixelRatio: size / logical);
       } catch (_) {}
     }
     if (raw == null && _builtIn.contains(key)) {

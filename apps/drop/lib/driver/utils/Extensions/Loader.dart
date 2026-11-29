@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../widgets/drop_car_loader.dart';
 
-import '../../main.dart';
-import '../Common.dart';
 
 /// Circular Loader Widget
 class Loader extends StatefulWidget {
@@ -46,23 +45,11 @@ class LoaderState extends State<Loader> {
 
   @override
   Widget build(BuildContext context) {
+    // Every spinner in the app is the Drop car. The old circle/decoration/value options are kept
+    // so existing call sites compile, but they no longer change how it looks.
+    final double side = (widget.size ?? 72).toDouble().clamp(56.0, 240.0).toDouble();
     return Center(
-      child: Container(
-        padding: EdgeInsets.all(10),
-        height: 40,
-        width: 40,
-        decoration: widget.decoration ??
-            BoxDecoration(
-              color: widget.color ?? defaultLoaderBgColorGlobal,
-              shape: BoxShape.circle,
-              boxShadow: defaultBoxShadow(),
-            ),
-        //Progress color uses accentColor from ThemeData
-        child: CircularProgressIndicator(
-          strokeWidth: 2,
-          value: widget.value,
-        ),
-      ),
+      child: DropCarLoader(size: side, strokeWidth: side * 0.045),
     );
   }
 }

@@ -12,6 +12,7 @@ import '../components/DropMap.dart';
 import '../components/LiveLocation.dart';
 import '../components/RegionWatcher.dart';
 import '../components/RouteGeometry.dart';
+import '../components/TripRoute.dart';
 import '../components/drawer_component.dart';
 import '../drop/services/drop_money.dart';
 import '../drop/widgets/drop_email_prompt.dart';
@@ -75,10 +76,8 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
   bool busy = false;
 
   LatLng? pickup;
-  List<LatLng> _routeFull = const [];
-  String? _routeKey;
+  final TripRoute _tripRoute = TripRoute();
   String? _shownEnds;
-  LatLng? _routeFrom;
   LatLng? _prevDriver;
   double _heading = 0;
   String pickupAddress = 'Your location';
@@ -862,18 +861,11 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     return loc.isEmpty ? null : LatLng(_d(loc['lat']), _d(loc['lng']));
   }
 
-  RouteSnap? get _driverSnap {
-    final d = _driverRaw;
-    if (d == null) return null;
-    final s = RouteGeometry.snap(_routeFull, d);
-    return s != null && s.meters < 80 ? s : null;
-  }
+  RouteSnap? get _driverSnap => _tripRoute.snap(_driverRaw);
 
-  /// The line still ahead of the vehicle: the part already driven is cleared.
-  List<LatLng> get _route {
-    final s = _driverSnap;
-    return s == null ? _routeFull : RouteGeometry.remaining(_routeFull, s);
-  }
+  /// The line still ahead of the vehicle: the part already driven is cleared. The same list object is
+  /// returned until the vehicle passes a route point, so the map does not redraw the line on every fix.
+  List<LatLng> get _route => _tripRoute.remaining(_driverRaw);
 
   /// The vehicle sits exactly on the route line when it is close to it.
   LatLng? get _vehiclePoint => _driverSnap?.point ?? _driverRaw;
@@ -888,63 +880,67 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     final prev = _prevDriver;
     if (prev == null) {
       _prevDriver = d;
-      final s = RouteGeometry.snap(_routeFull, d);
-      if (s != null && s.index + 1 < _routeFull.length) _heading = RouteGeometry.bearing(_routeFull[s.index], _routeFull[s.index + 1]);
+      final line = _tripRoute.line;
+      final s = RouteGeometry.snap(line, d);
+      if (s != null && s.index + 1 < line.length) _heading = RouteGeometry.bearing(line[s.index], line[s.index + 1]);
     } else if (RouteGeometry.meters(prev, d) >= 5) {
       _heading = RouteGeometry.bearing(prev, d);
       _prevDriver = d;
     }
   }
 
-  /// Loads the road line: pickup -> drop-off as soon as prices are shown, then driver -> pickup while the driver
-  /// is coming, then pickup -> drop-off again. A line fetched before is shown at once.
+  static String _ends(List<LatLng> pts) => pts.map((p) => '${p.latitude.toStringAsFixed(5)},${p.longitude.toStringAsFixed(5)}').join('|');
+
+  /// Loads the road line ONCE per leg: pickup -> drop-off while choosing, driver -> pickup while the driver is
+  /// coming, then pickup -> drop-off. The driver's live position is never part of the leg key, so a new fix
+  /// neither clears nor refetches the line (that was the blink). It is fetched again only if the driver leaves
+  /// the road, and the old line stays on screen until the new one arrives. See TripRoute.
   void _syncRoute() {
     final r = ride;
-    final waypoints = <LatLng>[];
-    String key;
-    var toPickup = false;
     final drv = _driverRaw;
-    if (phase == _Phase.choose && pickup != null) {
-      waypoints.add(pickup!);
-      waypoints.addAll(additionalStops.map((s) => LatLng(_d(s['lat']), _d(s['lng']))));
-      waypoints.add(center);
-      key = 'choose';
+    final String key;
+    final List<LatLng> Function() waypoints;
+    var toPickup = false;
+    final choosing = phase == _Phase.choose && pickup != null;
+    if (choosing) {
+      final path = <LatLng>[pickup!, ...additionalStops.map((s) => LatLng(_d(s['lat']), _d(s['lng']))), center];
+      key = 'choose:${_ends(path)}';
+      waypoints = () => path;
     } else if (phase == _Phase.trip && r != null) {
       final pick = LatLng(_d(_m(r['pickup'])['lat']), _d(_m(r['pickup'])['lng']));
       final drop = LatLng(_d(_m(r['dropoff'])['lat']), _d(_m(r['dropoff'])['lng']));
       final status = r['status'];
       toPickup = (status == 'accepted' || status == 'arrived') && drv != null;
       if (toPickup) {
-        waypoints.add(drv!);
-        waypoints.add(pick);
+        key = '${r['id']}:toPickup';
+        waypoints = () => [_driverRaw ?? drv!, pick];
       } else {
-        waypoints.add(pick);
-        for (final stop in _l(r['stops']).map(_m)) {
-          if (stop['status'] != 'completed') waypoints.add(LatLng(_d(stop['lat']), _d(stop['lng'])));
-        }
-        waypoints.add(drop);
+        final path = <LatLng>[
+          pick,
+          for (final stop in _l(r['stops']).map(_m))
+            if (stop['status'] != 'completed') LatLng(_d(stop['lat']), _d(stop['lng'])),
+          drop,
+        ];
+        key = '${r['id']}:trip:${_ends(path)}';
+        waypoints = () => path;
       }
-      key = '${r['id']}:${toPickup ? 'toPickup' : 'trip'}';
     } else {
-      if (_routeFull.isNotEmpty || _routeKey != null) setState(() { _routeFull = const []; _routeKey = null; _routeFrom = null; _prevDriver = null; });
+      if (_tripRoute.hasRoute) {
+        _tripRoute.clear();
+        _prevDriver = null;
+        setState(() {});
+      }
       return;
     }
-    final moved = toPickup && _routeFrom != null && RouteGeometry.meters(_routeFrom!, drv!) > 250;
-    final target = '$key:${waypoints.map((p) => '${p.latitude.toStringAsFixed(5)},${p.longitude.toStringAsFixed(5)}').join('|')}';
-    if (target == _routeKey && !moved) return;
-    _routeKey = target;
-    _routeFrom = waypoints.first;
-    if (!moved) setState(() => _routeFull = const []);
-    () async {
-      final all = <LatLng>[];
-      for (var i = 0; i < waypoints.length - 1; i++) {
-        final segment = await RouteLineApi.fetch(waypoints[i], waypoints[i + 1]);
-        if (segment.isNotEmpty) all.addAll(all.isEmpty ? segment : segment.skip(1));
-      }
-      if (!mounted || _routeKey != target) return;
-      setState(() => _routeFull = all);
-      if (all.length > 1 && key == 'choose') _map.fitPoints([...waypoints, ...all]);
-    }();
+    _tripRoute.sync(
+      key: key,
+      waypoints: waypoints,
+      fetch: RouteLineApi.fetch,
+      alive: () => mounted,
+      onChanged: () { if (mounted) setState(() {}); },
+      position: toPickup ? drv : null,
+      onLoaded: choosing ? (line, pts) => _map.fitPoints([...pts, ...line]) : null,
+    );
   }
 
   List<DropMarker> get _markers {
@@ -959,7 +955,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
       final v = _vehiclePoint;
       if (v != null) {
         final key = _m(r['service'])['map_icon']?.toString() ?? 'car';
-        out.add(DropMarker(id: 'driver', title: 'Your driver', color: Colors.blue, point: v, iconKey: key, heading: _heading));
+        out.add(DropMarker(id: 'driver', title: 'Your driver', color: Colors.blue, point: v, iconKey: key, heading: _heading, glide: true));
       }
     } else if (pickup != null) {
       out.add(DropMarker(id: 'pickup', title: 'Pickup', color: Colors.green, point: pickup!));

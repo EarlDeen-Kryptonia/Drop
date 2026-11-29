@@ -26,6 +26,7 @@ import 'package:drop/service/ToneService.dart';
 import 'package:drop/screens/DriverApplicationScreen.dart';
 import 'package:drop/service/RouteLineApi.dart';
 import 'package:drop/components/RouteGeometry.dart';
+import 'package:drop/components/TripRoute.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
@@ -72,9 +73,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
   bool mapLoaded = false;
   LatLng? myPos;
   String? _fitKey;
-  List<LatLng> _routeFull = const [];
-  String? _routeKey;
-  LatLng? _routeFrom;
+  final TripRoute _tripRoute = TripRoute();
   LatLng? _prevPos;
   double _heading = 0;
   String _iconKey = 'car';
@@ -211,57 +210,56 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     _map.fitPoints(points);
   }
 
-  RouteSnap? get _mySnap {
-    final me = _live.point ?? myPos;
-    if (me == null) return null;
-    final s = RouteGeometry.snap(_routeFull, me);
-    return s != null && s.meters < 80 ? s : null;
-  }
+  RouteSnap? get _mySnap => _tripRoute.snap(_live.point ?? myPos);
 
-  /// The line still ahead: the part already driven is cleared.
-  List<LatLng> get _route {
-    final s = _mySnap;
-    return s == null ? _routeFull : RouteGeometry.remaining(_routeFull, s);
-  }
+  /// The line still ahead: the part already driven is cleared. The same list object is returned until the
+  /// vehicle passes a route point, so the map does not redraw the line on every fix.
+  List<LatLng> get _route => _tripRoute.remaining(_live.point ?? myPos);
 
   /// The vehicle sits exactly on the route line when it is close to it.
   LatLng? get _vehiclePoint => _mySnap?.point ?? _live.point ?? myPos;
 
-  /// Loads the road line: to the pickup while on the way, then pickup -> drop-off.
+  static String _ends(List<LatLng> pts) => pts.map((p) => '${p.latitude.toStringAsFixed(5)},${p.longitude.toStringAsFixed(5)}').join('|');
+
+  /// Loads the road line ONCE per leg: to the pickup while on the way, then pickup -> drop-off. The vehicle's
+  /// live position is never part of the leg key, so a new GPS fix neither clears nor refetches the line (that
+  /// was the blink). It is fetched again only if the driver leaves the road. See TripRoute.
   void _syncRoute() {
     final a = active;
     if (a == null) {
-      if (_routeFull.isNotEmpty || _routeKey != null) setState(() { _routeFull = const []; _routeKey = null; _routeFrom = null; });
+      if (_tripRoute.hasRoute) {
+        _tripRoute.clear();
+        setState(() {});
+      }
       return;
     }
     final pick = _ll(a['pickup']);
     final drop = _ll(a['dropoff']);
     final me = myPos;
     final toPickup = (a['status'] == 'accepted' || a['status'] == 'arrived') && me != null;
-    final waypoints = <LatLng>[toPickup ? me! : pick];
+    final String key;
+    final List<LatLng> Function() waypoints;
     if (toPickup) {
-      waypoints.add(pick);
+      key = '${a['id']}:toPickup';
+      waypoints = () => [_live.point ?? myPos ?? me!, pick];
     } else {
-      for (final stop in _stops(a)) {
-        if (stop['status'] != 'completed') waypoints.add(LatLng(_num(stop['lat']), _num(stop['lng'])));
-      }
-      waypoints.add(drop);
+      final path = <LatLng>[
+        pick,
+        for (final stop in _stops(a))
+          if (stop['status'] != 'completed') LatLng(_num(stop['lat']), _num(stop['lng'])),
+        drop,
+      ];
+      key = '${a['id']}:trip:${_ends(path)}';
+      waypoints = () => path;
     }
-    final key = '${a['id']}:${toPickup ? 'toPickup' : 'trip'}:${waypoints.map((p) => '${p.latitude.toStringAsFixed(5)},${p.longitude.toStringAsFixed(5)}').join('|')}';
-    final moved = toPickup && _routeFrom != null && RouteGeometry.meters(_routeFrom!, me!) > 250;
-    if (key == _routeKey && !moved) return;
-    final changed = key != _routeKey;
-    _routeKey = key;
-    _routeFrom = waypoints.first;
-    if (changed) setState(() => _routeFull = const []);
-    () async {
-      final all = <LatLng>[];
-      for (var i = 0; i < waypoints.length - 1; i++) {
-        final segment = await RouteLineApi.fetch(waypoints[i], waypoints[i + 1]);
-        if (segment.isNotEmpty) all.addAll(all.isEmpty ? segment : segment.skip(1));
-      }
-      if (mounted && _routeKey == key) setState(() => _routeFull = all);
-    }();
+    _tripRoute.sync(
+      key: key,
+      waypoints: waypoints,
+      fetch: RouteLineApi.fetch,
+      alive: () => mounted,
+      onChanged: () { if (mounted) setState(() {}); },
+      position: toPickup ? (_live.point ?? myPos) : null,
+    );
   }
 
   /// Which way the vehicle faces: the phone's heading when moving, else the direction of the last movement.
@@ -290,7 +288,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       }
     }
     final v = _vehiclePoint;
-    if (v != null) out.add(DropMarker(id: 'me', title: 'You', color: Colors.blue, point: v, iconKey: _iconKey, heading: _live.running ? _live.heading : _heading));
+    if (v != null) out.add(DropMarker(id: 'me', title: 'You', color: Colors.blue, point: v, iconKey: _iconKey, heading: _live.running ? _live.heading : _heading, glide: true));
     return out;
   }
 

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter_map/flutter_map.dart' as fm;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as g;
 import 'package:latlong2/latlong.dart' as ll;
@@ -10,6 +11,7 @@ import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mb;
 
 import 'MapTheme.dart';
+import 'MarkerGlide.dart';
 import 'VehicleIcons.dart';
 import '../drop/design/drop_theme.dart';
 
@@ -20,7 +22,10 @@ class DropMarker {
   final Color color;
   final String? iconKey;
   final double heading;
-  const DropMarker({required this.id, required this.point, this.title = '', this.color = Colors.red, this.iconKey, this.heading = 0});
+
+  /// A moving vehicle: on Google and OSM maps it glides between GPS fixes instead of jumping.
+  final bool glide;
+  const DropMarker({required this.id, required this.point, this.title = '', this.color = Colors.red, this.iconKey, this.heading = 0, this.glide = false});
 }
 
 class DropMapController {
@@ -84,7 +89,7 @@ class DropMap extends StatefulWidget {
   State<DropMap> createState() => _DropMapState();
 }
 
-class _DropMapState extends State<DropMap> {
+class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
   g.GoogleMapController? _google;
   ml.MapLibreMapController? _mapLibre;
   bool _mapLibreReady = false;
@@ -101,6 +106,12 @@ class _DropMapState extends State<DropMap> {
   bool _osmReady = false;
   Timer? _idle;
   final Map<String, Uint8List> _icons = {};
+  // Google descriptors are built once per picture, never per rebuild, so markers do not flicker.
+  final Map<String, g.BitmapDescriptor> _gIcons = {};
+  final Map<String, MarkerGlide> _glides = {};
+  Ticker? _ticker;
+  List<ll.LatLng>? _gLineSource;
+  Set<g.Polyline> _gLines = const {};
   final Set<String> _mlImages = {};
   late ll.LatLng _center;
 
@@ -113,6 +124,46 @@ class _DropMapState extends State<DropMap> {
     _center = widget.initialCenter;
     widget.controller?._state = this;
     _ensureIcons();
+    _syncGlides();
+  }
+
+  /// Gliding is drawn declaratively, so only the providers that redraw from widget state use it.
+  bool get _glideProvider => _isGoogle || (!_isMapLibre && widget.provider != 'mapbox');
+
+  void _syncGlides() {
+    final now = DateTime.now();
+    final ids = <String>{};
+    var moving = false;
+    for (final m in widget.markers) {
+      if (!m.glide) continue;
+      ids.add(m.id);
+      final glide = _glides.putIfAbsent(m.id, MarkerGlide.new);
+      glide.update(m.point, m.heading, now: now);
+      if (glide.isGliding(now)) moving = true;
+    }
+    _glides.removeWhere((id, _) => !ids.contains(id));
+    if (moving && _glideProvider) {
+      final ticker = _ticker ??= createTicker(_onGlideTick);
+      if (!ticker.isActive) ticker.start();
+    }
+  }
+
+  void _onGlideTick(Duration _) {
+    final now = DateTime.now();
+    if (!_glides.values.any((glide) => glide.isGliding(now))) _ticker?.stop();
+    if (mounted) setState(() {});
+  }
+
+  GlidePose _poseOf(DropMarker m) {
+    final glide = _glides[m.id];
+    if (!m.glide || !_glideProvider || glide == null) return GlidePose(m.point, m.heading);
+    return glide.at(DateTime.now());
+  }
+
+  g.BitmapDescriptor? _gIcon(String? key) {
+    final bytes = key == null ? null : _icons[key];
+    if (key == null || bytes == null) return null;
+    return _gIcons.putIfAbsent(key, () => g.BitmapDescriptor.bytes(bytes, width: VehicleIcons.logical));
   }
 
   void _ensureIcons() {
@@ -133,6 +184,7 @@ class _DropMapState extends State<DropMap> {
     super.didUpdateWidget(old);
     widget.controller?._state = this;
     _ensureIcons();
+    _syncGlides();
     if (_isMapLibre && _mapLibreStyleReady && (old.markers != widget.markers || old.routePoints != widget.routePoints)) _syncMapLibreMarkers();
     if (widget.provider == 'mapbox' && _mapboxStyleReady &&
         (old.markers != widget.markers || old.routePoints != widget.routePoints || old.regionBoundaries != widget.regionBoundaries || old.showRegionBorders != widget.showRegionBorders)) {
@@ -148,6 +200,7 @@ class _DropMapState extends State<DropMap> {
   @override
   void dispose() {
     _idle?.cancel();
+    _ticker?.dispose();
     if (widget.controller?._state == this) widget.controller?._state = null;
     super.dispose();
   }
@@ -448,14 +501,30 @@ class _DropMapState extends State<DropMap> {
     mapToolbarEnabled: false,
     onCameraMove: (p) => _moved(ll.LatLng(p.target.latitude, p.target.longitude)),
     onCameraIdle: () => widget.onIdle?.call(_center),
-    polylines: {if (widget.routePoints.length > 1) g.Polyline(polylineId: const g.PolylineId('route'), points: [for (final p in widget.routePoints) g.LatLng(p.latitude, p.longitude)], color: const Color(0xFF1A73E8), width: 5, jointType: g.JointType.round, startCap: g.Cap.roundCap, endCap: g.Cap.roundCap)},
-    markers: {for (final m in widget.markers) g.Marker(
-      markerId: g.MarkerId(m.id), position: g.LatLng(m.point.latitude, m.point.longitude), infoWindow: g.InfoWindow(title: m.title),
-      icon: m.iconKey != null && _icons[m.iconKey!] != null ? g.BitmapDescriptor.bytes(_icons[m.iconKey!]!, width: VehicleIcons.logical) : g.BitmapDescriptor.defaultMarkerWithHue(HSVColor.fromColor(m.color).hue),
-      anchor: m.iconKey != null && _icons[m.iconKey!] != null ? const Offset(0.5, 0.5) : const Offset(0.5, 1.0),
-      rotation: m.iconKey != null ? m.heading : 0, flat: m.iconKey != null, zIndexInt: m.iconKey != null ? 2 : 1,
-    )},
+    polylines: _googlePolylines(),
+    markers: {for (final m in widget.markers) _googleMarker(m)},
   );
+
+  /// Rebuilt only when the route list itself changes (TripRoute hands back the same list until it does).
+  Set<g.Polyline> _googlePolylines() {
+    final pts = widget.routePoints;
+    if (!identical(pts, _gLineSource)) {
+      _gLineSource = pts;
+      _gLines = {if (pts.length > 1) g.Polyline(polylineId: const g.PolylineId('route'), points: [for (final p in pts) g.LatLng(p.latitude, p.longitude)], color: const Color(0xFF1A73E8), width: 5, jointType: g.JointType.round, startCap: g.Cap.roundCap, endCap: g.Cap.roundCap)};
+    }
+    return _gLines;
+  }
+
+  g.Marker _googleMarker(DropMarker m) {
+    final pose = _poseOf(m);
+    final icon = _gIcon(m.iconKey);
+    return g.Marker(
+      markerId: g.MarkerId(m.id), position: g.LatLng(pose.point.latitude, pose.point.longitude), infoWindow: g.InfoWindow(title: m.title),
+      icon: icon ?? g.BitmapDescriptor.defaultMarkerWithHue(HSVColor.fromColor(m.color).hue),
+      anchor: icon != null ? const Offset(0.5, 0.5) : const Offset(0.5, 1.0),
+      rotation: m.iconKey != null ? pose.heading : 0, flat: m.iconKey != null, zIndexInt: m.iconKey != null ? 2 : 1,
+    );
+  }
 
   Widget _osmMap() => fm.FlutterMap(
     mapController: _osm,
@@ -466,7 +535,7 @@ class _DropMapState extends State<DropMap> {
           : fm.TileLayer(urlTemplate: widget.tileUrl, userAgentPackageName: 'com.kryptonia.drop'),
       if (widget.routePoints.length > 1) fm.PolylineLayer(polylines: [fm.Polyline(points: widget.routePoints, strokeWidth: 5, color: const Color(0xFF1A73E8), strokeCap: StrokeCap.round, strokeJoin: StrokeJoin.round)]),
       fm.MarkerLayer(markers: [for (final m in widget.markers)
-        if (m.iconKey != null && _icons[m.iconKey!] != null) fm.Marker(point: m.point, width: VehicleIcons.logical, height: VehicleIcons.logical, alignment: Alignment.center, child: Transform.rotate(angle: m.heading * math.pi / 180, child: Image.memory(_icons[m.iconKey!]!, gaplessPlayback: true)))
+        if (m.iconKey != null && _icons[m.iconKey!] != null) fm.Marker(point: _poseOf(m).point, width: VehicleIcons.logical, height: VehicleIcons.logical, alignment: Alignment.center, child: Transform.rotate(angle: _poseOf(m).heading * math.pi / 180, child: Image.memory(_icons[m.iconKey!]!, gaplessPlayback: true)))
         else fm.Marker(point: m.point, width: 44, height: 44, alignment: Alignment.topCenter, child: Icon(Icons.location_pin, color: m.color, size: 40))]),
       Padding(padding: EdgeInsets.only(bottom: _bottom(context) - 8), child: fm.SimpleAttributionWidget(source: Text(widget.attribution))),
     ],
