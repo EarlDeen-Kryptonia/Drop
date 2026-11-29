@@ -1,4 +1,5 @@
 import '../manage_imports.dart';
+import '../widgets/drop_car_loader.dart';
 
 class CoinWalletListScreen extends StatefulWidget {
   const CoinWalletListScreen({super.key});
@@ -87,7 +88,7 @@ class _CoinWalletListScreenState extends State<CoinWalletListScreen> {
                             if (index == _coinList.length) {
                               return const Padding(
                                 padding: EdgeInsets.symmetric(vertical: 16),
-                                child: Center(child: CircularProgressIndicator()),
+                                child: const Center(child: DropCarLoader(size: 72)),
                               );
                             }
                             return _CoinTransactionCard(

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../utils/Colors.dart';
 import 'BankInfoScreen.dart';
 import '../../drop/design/drop_theme.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// Withdraw and payout history for drivers. Balance, smallest payout, bank account and history come from one call.
 /// The amount leaves the wallet when the request is made; DROP pays the bank account and marks it paid.
@@ -94,7 +95,7 @@ class _DriverWithdrawScreenState extends State<DriverWithdrawScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Withdraw', style: TextStyle(color: Colors.white))),
       body: loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: DropCarLoader(size: 72))
           : error != null && d.isEmpty
               ? Center(
                   child: Column(mainAxisSize: MainAxisSize.min, children: [

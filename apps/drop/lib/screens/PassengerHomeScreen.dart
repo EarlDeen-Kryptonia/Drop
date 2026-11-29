@@ -41,6 +41,7 @@ import '../service/PushService.dart';
 import '../service/ToneService.dart';
 import '../utils/Colors.dart';
 import '../drop/design/drop_theme.dart';
+import '../widgets/drop_car_loader.dart';
 
 Map<String, dynamic> _m(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
 List<dynamic> _l(dynamic v) => v is List ? v : <dynamic>[];
@@ -1100,7 +1101,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
   Widget _bottom() {
     switch (phase) {
       case _Phase.loading:
-        return _sheet(const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator())));
+        return _sheet(const Padding(padding: EdgeInsets.all(12), child: Center(child: DropCarLoader(size: 72))));
       case _Phase.plan:
         return _planSheet();
       case _Phase.choose:

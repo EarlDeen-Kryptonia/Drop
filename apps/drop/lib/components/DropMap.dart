@@ -100,6 +100,16 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
   mb.PolylineAnnotationManager? _mbLines;
   mb.PolygonAnnotationManager? _mbPolygons;
   bool _mapboxStyleReady = false;
+  // Mapbox annotations are created once and then moved, never deleted and recreated, so nothing blinks.
+  final Map<String, mb.PointAnnotation> _mbPointById = {};
+  final Map<String, mb.CircleAnnotation> _mbCircleById = {};
+  final Map<String, String> _mbMarkerSig = {};
+  mb.PolylineAnnotation? _mbLine;
+  String _mbLineSig = '';
+  String _mbRegionSig = '';
+  int _mbGen = 0; // bumped when annotations are dropped, so a pass that was running keeps nothing from the old style
+  bool _mbSyncing = false;
+  bool _mbDirty = false;
   bool _mapboxFailed = false;
   String? _mapboxFailureReason;
   final fm.MapController _osm = fm.MapController();
@@ -128,7 +138,7 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
   }
 
   /// Gliding is drawn declaratively, so only the providers that redraw from widget state use it.
-  bool get _glideProvider => _isGoogle || (!_isMapLibre && widget.provider != 'mapbox');
+  bool get _glideProvider => !_isMapLibre;
 
   void _syncGlides() {
     final now = DateTime.now();
@@ -151,7 +161,11 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
   void _onGlideTick(Duration _) {
     final now = DateTime.now();
     if (!_glides.values.any((glide) => glide.isGliding(now))) _ticker?.stop();
-    if (mounted) setState(() {});
+    if (widget.provider == 'mapbox') {
+      _syncMapboxAnnotations(); // moves the existing marker; nothing is rebuilt
+    } else if (mounted) {
+      setState(() {});
+    }
   }
 
   GlidePose _poseOf(DropMarker m) {
@@ -194,6 +208,7 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
       _mapboxFailed = false;
       _mapboxFailureReason = null;
       _mapboxStyleReady = false;
+      _mbForget();
     }
   }
 
@@ -321,6 +336,7 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
   }
 
   Future<void> _recreateMapboxAnnotations() async {
+    _mbForget(); // the reloaded style dropped every annotation
     final map = _mapbox;
     if (map == null) return;
     try {
@@ -357,6 +373,7 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
   Future<void> _onMapboxCreated(mb.MapboxMap map) async {
     _mapbox = map;
     _lastMapboxStyle = _mapboxStyle;
+    _mbForget();
     try {
       await _applyMapboxOrnaments();
       // Set the starting camera once. Supplying a new CameraViewportState on every
@@ -375,60 +392,155 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
     }
   }
 
+  void _mbForget() {
+    _mbGen++;
+    _mbPointById.clear();
+    _mbCircleById.clear();
+    _mbMarkerSig.clear();
+    _mbLine = null;
+    _mbLineSig = '';
+    _mbRegionSig = '';
+  }
+
+  /// One pass at a time. A call that arrives while a pass is running asks for one more pass, so passes never overlap.
   Future<void> _syncMapboxAnnotations() async {
+    if (_mbSyncing) {
+      _mbDirty = true;
+      return;
+    }
+    _mbSyncing = true;
+    try {
+      do {
+        _mbDirty = false;
+        await _applyMapboxAnnotations();
+      } while (_mbDirty && mounted);
+    } finally {
+      _mbSyncing = false;
+    }
+  }
+
+  String _lineSig(List<ll.LatLng> pts) {
+    if (pts.length < 2) return '';
+    final mid = pts[pts.length ~/ 2];
+    return '${pts.length}|${pts.first.latitude},${pts.first.longitude}|${mid.latitude},${mid.longitude}|${pts.last.latitude},${pts.last.longitude}';
+  }
+
+  Future<void> _applyMapboxAnnotations() async {
     final map = _mapbox;
+    final gen = _mbGen;
     final points = _mbPoints, circles = _mbCircles, lines = _mbLines, polygons = _mbPolygons;
     if (!_mapboxStyleReady || map == null || points == null || circles == null || lines == null || polygons == null) return;
     try {
-      await points.deleteAll();
-      await circles.deleteAll();
-      await lines.deleteAll();
-      await polygons.deleteAll();
-      if (widget.showRegionBorders) {
-        for (final ring in widget.regionBoundaries) {
-          if (ring.length < 4) continue;
-          final coordinates = ring.map((p) => mb.Position(p.longitude, p.latitude)).toList();
-          if (coordinates.first.lng != coordinates.last.lng || coordinates.first.lat != coordinates.last.lat) coordinates.add(coordinates.first);
-          await polygons.create(mb.PolygonAnnotationOptions(
-            geometry: mb.Polygon(coordinates: [coordinates]),
-            fillColor: const Color(0xFF1769AA).toARGB32(),
-            fillOpacity: 0.08,
-            fillOutlineColor: const Color(0xFF1769AA).toARGB32(),
-          ));
+      // Region borders: only when they change.
+      final regionSig = widget.showRegionBorders ? widget.regionBoundaries.map((r) => '${r.length}:${r.isEmpty ? '' : '${r.first.latitude},${r.first.longitude}'}').join(';') : '';
+      if (regionSig != _mbRegionSig) {
+        _mbRegionSig = regionSig;
+        await polygons.deleteAll();
+        if (widget.showRegionBorders) {
+          for (final ring in widget.regionBoundaries) {
+            if (ring.length < 4) continue;
+            final coordinates = ring.map((p) => mb.Position(p.longitude, p.latitude)).toList();
+            if (coordinates.first.lng != coordinates.last.lng || coordinates.first.lat != coordinates.last.lat) coordinates.add(coordinates.first);
+            await polygons.create(mb.PolygonAnnotationOptions(
+              geometry: mb.Polygon(coordinates: [coordinates]),
+              fillColor: const Color(0xFF1769AA).toARGB32(),
+              fillOpacity: 0.08,
+              fillOutlineColor: const Color(0xFF1769AA).toARGB32(),
+            ));
+          }
         }
       }
-      if (widget.routePoints.length > 1) {
-        await lines.create(mb.PolylineAnnotationOptions(
-          geometry: mb.LineString(coordinates: widget.routePoints.map((p) => mb.Position(p.longitude, p.latitude)).toList()),
-          lineColor: const Color(0xFF1A73E8).toARGB32(),
-          lineWidth: 5,
-          lineOpacity: 0.9,
-          lineJoin: mb.LineJoin.ROUND,
-        ));
-      }
-      for (final marker in widget.markers) {
-        final geometry = mb.Point(coordinates: mb.Position(marker.point.longitude, marker.point.latitude));
-        final bytes = marker.iconKey == null ? null : _icons[marker.iconKey!];
-        if (bytes != null) {
-          await points.create(mb.PointAnnotationOptions(
-            geometry: geometry,
-            image: bytes,
-            iconSize: VehicleIcons.logical / VehicleIcons.size,
-            iconRotate: marker.heading,
-            iconAnchor: mb.IconAnchor.CENTER,
-          ));
+
+      // Route line: one annotation, redrawn only when the route itself changes.
+      final lineSig = _lineSig(widget.routePoints);
+      if (lineSig != _mbLineSig) {
+        _mbLineSig = lineSig;
+        if (lineSig.isEmpty) {
+          if (_mbLine != null) await lines.delete(_mbLine!);
+          _mbLine = null;
         } else {
-          await circles.create(mb.CircleAnnotationOptions(
-            geometry: geometry,
-            circleRadius: 8,
-            circleColor: marker.color.toARGB32(),
-            circleStrokeColor: Colors.white.toARGB32(),
-            circleStrokeWidth: 2,
-          ));
+          final geometry = mb.LineString(coordinates: widget.routePoints.map((p) => mb.Position(p.longitude, p.latitude)).toList());
+          final line = _mbLine;
+          if (line == null) {
+            final created = await lines.create(mb.PolylineAnnotationOptions(
+              geometry: geometry,
+              lineColor: const Color(0xFF1A73E8).toARGB32(),
+              lineWidth: 5,
+              lineOpacity: 0.9,
+              lineJoin: mb.LineJoin.ROUND,
+            ));
+            if (gen != _mbGen) return;
+            _mbLine = created;
+          } else {
+            line.geometry = geometry;
+            await lines.update(line);
+          }
         }
+      }
+
+      // Markers: create the first time, move afterwards, delete only when the marker is gone.
+      final live = <String>{};
+      for (final marker in widget.markers) {
+        live.add(marker.id);
+        final pose = _poseOf(marker);
+        final bytes = marker.iconKey == null ? null : _icons[marker.iconKey!];
+        final sig = '${pose.point.latitude.toStringAsFixed(7)},${pose.point.longitude.toStringAsFixed(7)},${pose.heading.toStringAsFixed(1)},${marker.iconKey},${bytes != null},${marker.color.toARGB32()}';
+        if (_mbMarkerSig[marker.id] == sig) continue;
+        final prev = _mbMarkerSig[marker.id];
+        final geometry = mb.Point(coordinates: mb.Position(pose.point.longitude, pose.point.latitude));
+        final kindChanged = prev != null && (prev.split(',')[4] != '${bytes != null}' || prev.split(',')[3] != '${marker.iconKey}' || prev.split(',')[5] != '${marker.color.toARGB32()}');
+        if (kindChanged) {
+          final p = _mbPointById.remove(marker.id);
+          if (p != null) await points.delete(p);
+          final c = _mbCircleById.remove(marker.id);
+          if (c != null) await circles.delete(c);
+        }
+        if (bytes != null) {
+          final existing = _mbPointById[marker.id];
+          if (existing == null) {
+            final created = await points.create(mb.PointAnnotationOptions(
+              geometry: geometry,
+              image: bytes,
+              iconSize: VehicleIcons.logical / VehicleIcons.size,
+              iconRotate: pose.heading,
+              iconAnchor: mb.IconAnchor.CENTER,
+            ));
+            if (gen != _mbGen) return;
+            _mbPointById[marker.id] = created;
+          } else {
+            existing.geometry = geometry;
+            existing.iconRotate = pose.heading;
+            await points.update(existing);
+          }
+        } else {
+          final existing = _mbCircleById[marker.id];
+          if (existing == null) {
+            final created = await circles.create(mb.CircleAnnotationOptions(
+              geometry: geometry,
+              circleRadius: 8,
+              circleColor: marker.color.toARGB32(),
+              circleStrokeColor: Colors.white.toARGB32(),
+              circleStrokeWidth: 2,
+            ));
+            if (gen != _mbGen) return;
+            _mbCircleById[marker.id] = created;
+          } else {
+            existing.geometry = geometry;
+            await circles.update(existing);
+          }
+        }
+        if (gen != _mbGen) return;
+        _mbMarkerSig[marker.id] = sig;
+      }
+      for (final id in _mbMarkerSig.keys.where((id) => !live.contains(id)).toList()) {
+        final p = _mbPointById.remove(id);
+        if (p != null) await points.delete(p);
+        final c = _mbCircleById.remove(id);
+        if (c != null) await circles.delete(c);
+        _mbMarkerSig.remove(id);
       }
     } catch (_) {
-      // A transient style reload can interrupt annotations; the style callback retries.
+      // A transient style reload can interrupt annotations; the style callback retries from a clean slate.
     }
   }
 

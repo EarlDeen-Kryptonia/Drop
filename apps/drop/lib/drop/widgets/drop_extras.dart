@@ -6,6 +6,7 @@ import '../../service/RideApi.dart';
 import '../design/drop_design.dart';
 import 'drop_money.dart';
 import 'drop_ride_ui.dart';
+import '../../widgets/drop_car_loader.dart';
 
 IconData _iconFor(String name) {
   final n = name.toLowerCase();
@@ -119,7 +120,7 @@ class _AddExtraState extends State<_AddExtra> {
         Text('The passenger must approve it, then pays from their wallet or in cash.', style: TextStyle(fontSize: 14, color: DropColors.mutedText(context))),
         const SizedBox(height: 14),
         if (_loading)
-          const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+          const Padding(padding: EdgeInsets.all(24), child: const Center(child: DropCarLoader(size: 72)))
         else if (!_canAdd)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),

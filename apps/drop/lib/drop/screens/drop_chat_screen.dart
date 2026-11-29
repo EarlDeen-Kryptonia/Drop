@@ -12,6 +12,7 @@ import 'package:record/record.dart';
 import '../../service/DriverApplicationApi.dart' show ApiFailure;
 import '../../service/RideApi.dart';
 import '../design/drop_design.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// Quick messages for either side, one tap each.
 const dropQuickReplies = <String>[
@@ -453,7 +454,7 @@ class _DropChatScreenState extends State<DropChatScreen> with WidgetsBindingObse
   }
 
   Widget _body() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const Center(child: DropCarLoader(size: 72));
     if (_loadError != null) {
       return Center(
         child: Padding(

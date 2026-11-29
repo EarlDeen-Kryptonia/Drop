@@ -8,6 +8,7 @@ import '../design/drop_design.dart';
 import '../widgets/drop_bid_ui.dart';
 import '../widgets/drop_money.dart';
 import '../widgets/drop_ride_ui.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// What the passenger did on the bid screen, so the booking screen knows where to go next.
 enum DropBidOutcome { confirmed, standard, retry, closed }
@@ -200,7 +201,7 @@ class _DropBidScreenState extends State<DropBidScreen> {
           title: const Text('Your bid'),
           leading: IconButton(icon: const Icon(Icons.close), tooltip: ended ? 'Close' : 'Cancel bid', onPressed: () => ended ? Navigator.of(context).pop(DropBidOutcome.closed) : _cancel()),
         ),
-        body: b == null ? const Center(child: CircularProgressIndicator()) : _body(b, ended),
+        body: b == null ? const Center(child: DropCarLoader(size: 72)) : _body(b, ended),
       ),
     );
   }

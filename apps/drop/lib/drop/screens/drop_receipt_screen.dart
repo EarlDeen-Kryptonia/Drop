@@ -8,6 +8,7 @@ import '../design/drop_design.dart';
 import '../widgets/drop_extras.dart';
 import '../widgets/drop_money.dart';
 import '../widgets/drop_ride_ui.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// One finished trip as a numbered receipt. The rider copy shows the fare lines and who drove;
 /// the driver copy shows the fare, DROP commission and what the driver earned.
@@ -189,7 +190,7 @@ class _DropReceiptScreenState extends State<DropReceiptScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Trip receipt')),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: DropCarLoader(size: 72))
           : _error != null
               ? Center(
                   child: Padding(

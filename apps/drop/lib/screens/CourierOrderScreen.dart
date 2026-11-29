@@ -8,6 +8,7 @@ import '../drop/services/drop_money.dart';
 import '../drop/widgets/drop_ride_ui.dart';
 import '../service/DriverApplicationApi.dart' show ApiFailure;
 import '../service/RideApi.dart';
+import '../widgets/drop_car_loader.dart';
 
 /// DROP Courier order form. Every price, limit and state comes from the server; this screen only collects the details.
 /// Pops with the created ride (same shape as /ride/current) so the booking home can track it like any other ride.
@@ -404,7 +405,7 @@ class _CourierOrderScreenState extends State<CourierOrderScreen> {
       child: Scaffold(
         appBar: AppBar(title: const Text('Send a parcel')),
         body: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: DropCarLoader(size: 72))
             : _unavailable != null
                 ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_unavailable!, textAlign: TextAlign.center)))
                 : SafeArea(child: _review ? _reviewView() : _formView()),
