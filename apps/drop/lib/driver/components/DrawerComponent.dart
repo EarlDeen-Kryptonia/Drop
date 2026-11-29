@@ -32,7 +32,10 @@ import '../utils/Extensions/ConformationDialog.dart';
 import '../utils/Extensions/app_common.dart';
 import '../utils/Images.dart';
 import 'DrawerWidget.dart';
+import 'package:drop/components/DropMenuSpec.dart';
+import 'package:drop/components/DropMenuWidgets.dart';
 import 'package:drop/components/ModeSwitchTile.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../drop/design/drop_theme.dart';
 
 class DrawerComponent extends StatefulWidget {
@@ -45,197 +48,158 @@ class DrawerComponent extends StatefulWidget {
 }
 
 class _DrawerComponentState extends State<DrawerComponent> {
+  String _title(MenuLeaf leaf) {
+    switch (leaf.id) {
+      case 'rides':
+        return language.rides;
+      case 'scheduled':
+        return language.schedule;
+      case 'wallet':
+      case 'wallet_hub':
+        return language.wallet;
+      case 'earnings':
+      case 'earnings_hub':
+        return language.earnings;
+      case 'bank':
+        return language.bankInfo;
+      case 'documents':
+        return language.documents;
+      case 'vehicle':
+        return language.updateVehicleInfo;
+      case 'emergency':
+        return language.emergencyContacts;
+      case 'refer':
+        return language.refer_and_earn;
+      case 'rewards':
+        return language.earned_reward;
+      case 'faq':
+        return language.lblfaq;
+      case 'settings_hub':
+        return language.settings;
+      case 'logout':
+        return language.logOut;
+    }
+    return leaf.title;
+  }
+
+  void _open(BuildContext context, MenuLeaf leaf) {
+    const slide = PageRouteAnimation.Slide;
+    switch (leaf.id) {
+      case 'profile':
+        launchScreen(context, EditProfileScreen(isGoogle: false), pageRouteAnimation: slide);
+        break;
+      case 'rides':
+        launchScreen(context, const DropTripsScreen(driver: true), pageRouteAnimation: slide);
+        break;
+      case 'scheduled':
+        launchScreen(context, ScheduleRideListScreen(), pageRouteAnimation: slide);
+        break;
+      case 'reviews':
+        launchScreen(context, ReviewsListScreen(), pageRouteAnimation: slide);
+        break;
+      case 'earnings':
+        launchScreen(context, EarningScreen(), pageRouteAnimation: slide);
+        break;
+      case 'withdraw':
+        launchScreen(context, DriverWithdrawScreen(), pageRouteAnimation: slide);
+        break;
+      case 'bank':
+        launchScreen(context, BankInfoScreen(), pageRouteAnimation: slide);
+        break;
+      case 'wallet':
+        launchScreen(context, WalletScreen(), pageRouteAnimation: slide);
+        break;
+      case 'rewards':
+        launchScreen(context, RewardListScreen(), pageRouteAnimation: slide);
+        break;
+      case 'vehicle':
+        launchScreen(context, VehicleScreen(), pageRouteAnimation: slide);
+        break;
+      case 'documents':
+        launchScreen(context, DocumentsScreen(), pageRouteAnimation: slide);
+        break;
+      case 'emergency':
+        launchScreen(context, EmergencyContactScreen(), pageRouteAnimation: slide);
+        break;
+      case 'call_112':
+        launchUrl(Uri.parse('tel:112'));
+        break;
+      case 'refer':
+        launchScreen(context, ReferEarnScreen(), pageRouteAnimation: slide);
+        break;
+      case 'help':
+        launchScreen(context, DropHelpScreen(), pageRouteAnimation: slide);
+        break;
+      case 'faq':
+        launchScreen(context, FAQScreen(), pageRouteAnimation: slide);
+        break;
+      case 'settings':
+        launchScreen(context, SettingScreen(), pageRouteAnimation: slide);
+        break;
+      case 'tones':
+        launchScreen(context, const DropSoundsScreen(), pageRouteAnimation: slide);
+        break;
+      case 'offline_maps':
+        launchScreen(context, const OfflineMapsScreen(), pageRouteAnimation: slide);
+        break;
+      case 'logout':
+        showConfirmDialogCustom(context, primaryColor: primaryColor, dialogType: DialogType.CONFIRMATION, title: language.areYouSureYouWantToLogoutThisApp, positiveText: language.yes, negativeText: language.no, onAccept: (v) async {
+          // Go offline first (best effort), then sign out whatever the network says.
+          try {
+            if (widget.onCall != null) {
+              await widget.onCall!();
+            } else {
+              await DriverApplicationApi.setOnline(false).timeout(Duration(seconds: 4));
+            }
+          } catch (_) {}
+          await logout();
+        });
+        break;
+    }
+  }
+
+  void _openEntry(MenuEntry entry) {
+    final nav = Navigator.of(context);
+    nav.pop(); // close the drawer
+    if (entry.isHub) {
+      launchScreen(nav.context, DropMenuHubScreen(title: _title(entry), items: entry.children, titleOf: _title, onSelect: _open), pageRouteAnimation: PageRouteAnimation.Slide);
+    } else {
+      _open(nav.context, entry);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Drawer(
       backgroundColor: DropTheme.card,
-      child: SingleChildScrollView(
-        padding: EdgeInsets.all(16),
+      child: SafeArea(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(height: 35),
-            Padding(
-              padding: EdgeInsets.only(right: 8),
-              child: Observer(builder: (context) {
-                return Row(
-                  children: [
-                    ClipRRect(
-                      borderRadius: radius(),
-                      child: commonCachedNetworkImage(appStore.userProfile.validate(), height: 70, width: 70, fit: BoxFit.cover),
-                    ),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(sharedPref.getString(FIRST_NAME).validate().capitalizeFirstLetter() + " " + sharedPref.getString(LAST_NAME).validate().capitalizeFirstLetter(), style: boldTextStyle()),
-                          SizedBox(height: 4),
-                          Text(appStore.userEmail, style: secondaryTextStyle()),
-                        ],
-                      ),
-                    ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                children: [
+                  Observer(builder: (context) => DropMenuHeader(
+                    name: '${sharedPref.getString(FIRST_NAME).validate().capitalizeFirstLetter()} ${sharedPref.getString(LAST_NAME).validate().capitalizeFirstLetter()}',
+                    photo: commonCachedNetworkImage(appStore.userProfile.validate(), height: 60, width: 60, fit: BoxFit.cover),
+                    onTap: () {
+                      final nav = Navigator.of(context);
+                      nav.pop();
+                      _open(nav.context, const MenuLeaf('profile', 'Profile', Icons.person_outline));
+                    },
+                  )),
+                  const SizedBox(height: 16),
+                  for (final entry in DropMenuSpec.driver) ...[
+                    DropMenuRow(item: entry, title: _title(entry), onTap: () => _openEntry(entry)),
+                    const SizedBox(height: 4),
                   ],
-                );
-              }),
+                ],
+              ),
             ),
-            Divider(thickness: 1, height: 40),
-            ModeSwitchTile(target: 'rider'),
-            DrawerWidget(
-                title: language.profile,
-                iconData: ic_my_profile,
-                icon: FontAwesome.user_o,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(
-                      context,
-                      EditProfileScreen(
-                        isGoogle: false,
-                      ),
-                      pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.schedule,
-                iconData: ic_my_rides,
-                icon: Ionicons.car_outline,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, ScheduleRideListScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.rides,
-                iconData: ic_my_rides,
-                icon: Ionicons.car_outline,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, const DropTripsScreen(driver: true), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: 'Reviews',
-                iconData: ic_my_rides,
-                icon: Ionicons.car_outline,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, ReviewsListScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.updateVehicleInfo,
-                iconData: ic_vehical_detail,
-                icon: Ionicons.car_outline,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, VehicleScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.wallet,
-                iconData: ic_my_wallet,
-                icon: Ionicons.ios_wallet_outline,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, WalletScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: 'Offline maps',
-                icon: Ionicons.download_outline,
-                iconData: ic_faq,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, const OfflineMapsScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.emergencyContacts,
-                iconData: ic_emergency,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, EmergencyContactScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.earnings,
-                iconData: ic_wallet,
-                icon: Ionicons.ios_wallet_outline,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, EarningScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: 'Help & complaints',
-                iconData: payout_icon,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, DropHelpScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: 'Withdraw & payouts',
-                iconData: payout_icon,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, DriverWithdrawScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.documents,
-                icon: Ionicons.document_outline,
-                iconData: ic_verify_document,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, DocumentsScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.bankInfo,
-                iconData: ic_update_bank_info,
-                icon: MaterialCommunityIcons.bank_outline,
-                onTap: () {
-                  Navigator.pop(context);
-                  launchScreen(context, BankInfoScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                paddingApply: true,
-                title: language.refer_and_earn,
-                iconData: ic_earn,
-                onTap: () {
-                  launchScreen(context, ReferEarnScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                paddingApply: true,
-                title: language.earned_reward,
-                iconData: ic_reward,
-                onTap: () {
-                  launchScreen(context, RewardListScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.lblfaq,
-                paddingApply: true,
-                iconData: ic_faq,
-                onTap: () {
-                  launchScreen(context, FAQScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: 'Tone settings',
-                iconData: ic_setting,
-                onTap: () {
-                  launchScreen(context, const DropSoundsScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.settings,
-                iconData: ic_setting,
-                onTap: () {
-                  launchScreen(context, SettingScreen(), pageRouteAnimation: PageRouteAnimation.Slide);
-                }),
-            DrawerWidget(
-                title: language.logOut,
-                iconData: ic_logout,
-                onTap: () async {
-                  await showConfirmDialogCustom(context, primaryColor: primaryColor, dialogType: DialogType.CONFIRMATION, title: language.areYouSureYouWantToLogoutThisApp, positiveText: language.yes, negativeText: language.no, onAccept: (v) async {
-                    // Go offline first (best effort), then sign out whatever the network says.
-                    try {
-                      if (widget.onCall != null) {
-                        await widget.onCall!();
-                      } else {
-                        await DriverApplicationApi.setOnline(false).timeout(Duration(seconds: 4));
-                      }
-                    } catch (_) {}
-                    await logout();
-                  });
-                }),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: ModeSwitchTile(target: 'rider'),
+            ),
           ],
         ),
       ),

@@ -10,6 +10,7 @@ import 'package:drop/drop/widgets/drop_bid_ui.dart';
 import 'package:drop/drop/widgets/drop_eta.dart';
 import 'package:drop/drop/widgets/drop_extras.dart';
 import 'package:drop/drop/widgets/drop_pickup.dart';
+import 'package:drop/drop/widgets/drop_courier.dart';
 import 'package:drop/drop/screens/drop_chat_screen.dart';
 import 'package:drop/drop/widgets/drop_call_button.dart';
 import 'package:drop/drop/widgets/drop_money.dart';
@@ -834,7 +835,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     final pillColor = status == 'in_progress' ? DropColors.success : DropColors.primary;
     final pillIcon = status == 'accepted' ? Icons.navigation : (status == 'arrived' ? Icons.hourglass_top : Icons.directions_car);
     final needsCode = status == 'arrived' && a['pickup_required'] == true;
-    final primaryLabel = status == 'accepted' ? 'I have arrived' : (status == 'arrived' ? (needsCode ? 'Verify pickup code' : 'Start trip') : (nextStop == null ? 'Complete trip' : (nextStop['status'] == 'arrived' ? 'Complete stop' : 'I have arrived at stop')));
+    final courier = a['courier'] is Map ? _asMap(a['courier']) : <String, dynamic>{};
+    final needsPin = status == 'in_progress' && nextStop == null && courier['pin_required'] == true;
+    final primaryLabel = status == 'accepted' ? 'I have arrived' : (status == 'arrived' ? (needsCode ? 'Verify pickup code' : 'Start trip') : (nextStop == null ? (courier.isNotEmpty ? 'Confirm delivery' : 'Complete trip') : (nextStop['status'] == 'arrived' ? 'Complete stop' : 'I have arrived at stop')));
     return DropSheet(
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
@@ -866,6 +869,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
             if (['accepted', 'arrived', 'in_progress'].contains(status))
               DropCallButton(rideId: (a['id'] as num).toInt(), peerName: name.isEmpty ? 'passenger' : name, compact: true),
           ]),
+        ],
+        if (courier.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          DropCourierParcelCard(courier: courier),
         ],
         const SizedBox(height: 14),
         DropStopTimeline(
@@ -920,7 +927,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                     _rideAction(() => RideApi.start(id));
                   }
                   if (status == 'in_progress') {
-                    if (nextStop == null) { _complete(a); }
+                    if (nextStop == null && needsPin) {
+                      showDropVerifyDeliverySheet(context, rideId: id).then((ok) {
+                        if (ok) _complete(a);
+                      });
+                    } else if (nextStop == null) { _complete(a); }
                     else if (nextStop['status'] == 'arrived') { _completeStop(a, nextStop); }
                     else { _arriveStop(a, nextStop); }
                   }

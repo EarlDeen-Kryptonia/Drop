@@ -117,6 +117,7 @@
     { id: "calls", label: "Voice calls", group: "Operations", perm: "ride_call list", render: pageCalls },
     { id: "bidding", label: "Fare bidding", group: "Operations", perm: "ride_bid list", render: pageBidding },
     { id: "pickup", label: "Pickup codes", group: "Operations", perm: "pickup_code list", render: pagePickup },
+    { id: "courier", label: "DROP Courier", group: "Operations", perm: "courier list", render: pageCourier },
     { id: "extras", label: "Extra charges", group: "Operations", perm: "ride_extra list", render: pageExtras },
     { id: "sos", label: "Safety Center", group: "Safety", perm: "sos list", render: pageSos },
     { id: "driver-analytics", label: "Driver performance", group: "Insights", perm: "driver_analytics list", render: pageDriverAnalytics },
@@ -2468,6 +2469,59 @@
           bt.addEventListener("click", function () {
             confirmDo("Let the driver start trip #" + x.id + " without the pickup code? Use this only if you have confirmed the passenger by other means. This is recorded.", function () {
               api("POST", "/admin/pickup-rides/" + x.id + "/override", {}).then(function (z) { toast(z.ok ? z.body.message : errText(z), !z.ok); if (z.ok) pagePickup(root); });
+            });
+          });
+          row.appendChild(bt);
+        }
+        live.appendChild(row);
+      });
+    });
+  }
+
+  function pageCourier(root) {
+    loading(root);
+    root.textContent = "";
+    root.appendChild(head("DROP Courier", "Parcel deliveries use the Courier ride type and its fare. The recipient gives the driver a 4-digit delivery PIN, and the driver cannot complete the order without it. The PIN is never shown to admins or drivers."));
+    var card = h("div", { class: "card" }, h("div", { class: "t", text: "Limits" }));
+    root.appendChild(card);
+    api("GET", "/admin/courier-settings").then(function (r) {
+      var s = (r.body || {}).data || { enabled: true, max_declared_value: 50000, max_stops: 2, prohibited_items: [], pin_max_attempts: 5, pin_lock_minutes: 10 };
+      var on = select([["1", "On"], ["0", "Off"]], s.enabled === false ? "0" : "1");
+      var mv = num(String(s.max_declared_value), "50000"), ms = num(String(s.max_stops), "2"), at = num(String(s.pin_max_attempts), "5"), lk = num(String(s.pin_lock_minutes), "10");
+      var items = h("textarea", { rows: 6, placeholder: "One prohibited item per line" });
+      items.value = (s.prohibited_items || []).join("\n");
+      var out = h("p", { class: "msg" });
+      card.appendChild(field("Accept courier orders", on, "When off, senders cannot book DROP Courier."));
+      card.appendChild(h("div", { class: "grid2" }, field("Highest declared parcel value", mv, "Orders above this are refused. 0 to 100,000,000."), field("Extra stops allowed", ms, "0 to 10.")));
+      card.appendChild(h("div", { class: "grid2" }, field("Wrong PIN tries before lock", at, "3 to 10."), field("Lock time (minutes)", lk, "1 to 120. After three locks only an admin can authorise the delivery.")));
+      card.appendChild(field("Prohibited items (shown to the sender before booking)", items, "One per line. Review the starting list for your market."));
+      if (can("courier edit")) {
+        var save = h("button", { text: "Save", class: "small", style: "margin-top:10px" });
+        save.addEventListener("click", function () {
+          save.disabled = true;
+          api("PUT", "/admin/courier-settings", { enabled: on.value === "1", max_declared_value: nn(mv), max_stops: nn(ms), pin_max_attempts: nn(at), pin_lock_minutes: nn(lk), prohibited_items: items.value.split("\n") }).then(function (x) { save.disabled = false; if (x.ok) toast("Saved"); else msg(out, errText(x)); });
+        });
+        card.appendChild(save);
+      } else { on.disabled = true; mv.disabled = true; ms.disabled = true; at.disabled = true; lk.disabled = true; items.disabled = true; }
+      card.appendChild(out);
+    });
+    var live = h("div", { class: "card" }, h("div", { class: "t", text: "Recent courier orders" }));
+    root.appendChild(live);
+    api("GET", "/admin/courier-orders").then(function (r) {
+      var list = (r.body || {}).data || [];
+      if (!list.length) live.appendChild(h("div", { class: "empty", text: "No courier orders yet." }));
+      list.forEach(function (x) {
+        var state = x.overridden ? "Authorised by admin" : x.delivered ? "Delivered (PIN verified)" : x.locked ? "PIN locked after wrong tries" : "Waiting for PIN" + (x.failed ? " \u00B7 " + x.failed + " wrong" : "");
+        var row = h("div", { class: "row", style: "padding:10px 0;border-top:1px solid var(--line)" },
+          h("div", { class: "t", text: "Order #" + x.id + " \u00B7 " + x.status + " \u00B7 " + state }),
+          h("div", { class: "s", text: "Sender: " + (x.sender || "") + " \u00B7 Recipient: " + (x.recipient || "") + " \u00B7 Driver: " + (x.driver || "not assigned") + " \u00B7 " + (x.delivery_type === "door" ? "To door" : "To building") }),
+          h("div", { class: "s", text: (x.pickup || "?") + " \u2192 " + (x.dropoff || "?") }),
+          h("div", { class: "s", text: x.parcel + " \u00B7 declared " + x.declared_value }));
+        if (!x.delivered && !x.overridden && ["accepted", "arrived", "in_progress"].indexOf(x.status) >= 0 && can("courier edit")) {
+          var bt = h("button", { text: "Authorise completion without PIN", class: "small secondary", style: "margin-top:8px" });
+          bt.addEventListener("click", function () {
+            confirmDo("Let the driver complete order #" + x.id + " without the delivery PIN? Use this only if you have confirmed the delivery by other means. This is recorded.", function () {
+              api("POST", "/admin/courier-orders/" + x.id + "/override", {}).then(function (z) { toast(z.ok ? z.body.message : errText(z), !z.ok); if (z.ok) pageCourier(root); });
             });
           });
           row.appendChild(bt);

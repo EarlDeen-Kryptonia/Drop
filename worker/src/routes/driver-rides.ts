@@ -12,6 +12,7 @@ import { extraTypes, extrasSettings } from "../lib/extras";
 import { chatUnread } from "../lib/chat";
 import { driverPickupFlags, issuePickupCode, pickupSettings, startAllowedSql, verifyPickup } from "../lib/pickup";
 import { completeRide } from "../lib/ride-settlement";
+import { deliveryPinPending, driverCourierView, verifyDeliveryPin } from "../lib/courier";
 import { pushLater, pushRideEvent } from "../lib/push";
 import { notifyEmail } from "../lib/email-delivery";
 import { notify } from "../lib/push-delivery";
@@ -81,6 +82,7 @@ async function activeOf(c: C) {
 const shapeActive = async (c: C, active: Row) => ({
   ...request(active, await ruleOf(c, active.service_id)),
   ...(await driverPickupFlags(c.get("db"), Number(active.id))),
+  courier: await driverCourierView(c.get("db"), Number(active.id)),
   chat_unread: await chatUnread(c.get("db"), Number(active.id), c.get("user").id, c.get("user").id),
 });
 
@@ -225,6 +227,17 @@ driverRideRoutes.post("/driver/rides/:id/verify-pickup", ...mw, async (c) => {
   return c.json({ status: true, data: active ? await shapeActive(c, active) : null });
 });
 
+/** Courier: the driver types the recipient's four-digit delivery PIN. The server never sends the correct PIN to the driver app. */
+driverRideRoutes.post("/driver/rides/:id/verify-delivery", ...mw, async (c) => {
+  const body = await c.req.json<{ pin?: unknown }>().catch((): { pin?: unknown } => ({}));
+  const pin = String(body.pin ?? "").trim();
+  if (!/^\d{4}$/.test(pin)) return c.json({ status: false, code: "bad_format", message: "Enter the four-digit PIN." }, 422);
+  const result = await verifyDeliveryPin(c.get("db"), idOf(c), c.get("user").id, pin);
+  if (!result.ok) return c.json({ status: false, code: result.code, message: result.message, attempts_left: result.attempts_left ?? null, retry_after_seconds: result.retry_after_seconds ?? null }, result.code === "wrong_state" || result.code === "not_courier" ? 409 : 422);
+  const active = await activeOf(c);
+  return c.json({ status: true, data: active ? await shapeActive(c, active) : null });
+});
+
 /** Driver is at the pickup point. */
 driverRideRoutes.post("/driver/rides/:id/arrived", ...mw, (c) => step(c, "accepted", "arrived", "arrived_at"));
 /** Passenger is in the car: trip starts. */
@@ -272,6 +285,7 @@ driverRideRoutes.post("/driver/rides/:id/stops/:stopId/complete", ...mw, async (
 driverRideRoutes.post("/driver/rides/:id/complete", ...mw, async (c) => {
   const remaining = Number((await c.get("db").query("select count(*)::int as n from app.ride_request_stops where ride_request_id=$1 and status<>'completed'", [idOf(c)])).rows[0]?.n ?? 0);
   if (remaining > 0) return c.json({ status:false, code:"stops_remaining", message:"Complete every additional stop before ending this trip." },409);
+  if (await deliveryPinPending(c.get("db"), idOf(c), c.get("user").id)) return c.json({ status: false, code: "delivery_pin_not_verified", message: "Enter the recipient’s delivery PIN before completing the delivery." }, 409);
   const done = await completeRide(c.get("db"), idOf(c), c.get("user").id);
   if (!done) return notYours(c);
   const stops = (await c.get("db").query(
