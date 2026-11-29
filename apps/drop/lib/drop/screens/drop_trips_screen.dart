@@ -7,6 +7,7 @@ import '../design/drop_design.dart';
 import '../widgets/drop_money.dart';
 import '../widgets/drop_ride_ui.dart';
 import 'drop_receipt_screen.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// "My trips": the person's finished trips, newest first. Tap a completed trip for its receipt.
 /// Passengers see what they paid; drivers see what they earned.
@@ -127,7 +128,7 @@ class _DropTripsScreenState extends State<DropTripsScreen> {
   Widget build(BuildContext context) {
     Widget body;
     if (_loading) {
-      body = const Center(child: CircularProgressIndicator());
+      body = const Center(child: DropCarLoader(size: 72));
     } else if (_error != null) {
       body = Center(
         child: Padding(

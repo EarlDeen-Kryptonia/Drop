@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 import '../../service/DriverApplicationApi.dart';
 import '../../drop/design/drop_theme.dart';
 import '../design/drop_design.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// What the rider chose on the "Enter your route" screen.
 class DropRouteResult {
@@ -245,7 +246,7 @@ class _DropRouteScreenState extends State<DropRouteScreen> {
   }
 
   List<Widget> _resultTiles() {
-    if (_searching && _results.isEmpty) return [const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))];
+    if (_searching && _results.isEmpty) return [const Padding(padding: EdgeInsets.all(24), child: const Center(child: DropCarLoader(size: 72)))];
     if (_results.isEmpty) return [Padding(padding: EdgeInsets.all(24), child: Text('No places found. Try another name or a nearby landmark.', style: TextStyle(color: DropTheme.muted)))];
     return [
       for (final p in _results)

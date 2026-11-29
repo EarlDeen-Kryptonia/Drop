@@ -10,6 +10,7 @@ import '../utils/Common.dart';
 import '../utils/Extensions/AppButtonWidget.dart';
 import '../utils/Extensions/app_common.dart';
 import '../../drop/design/drop_theme.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// Adding money to the driver wallet: bank transfer to the driver's own account number (Pocketfi).
 /// The wallet is credited automatically when the transfer arrives; nothing is paid inside the app.
@@ -70,7 +71,7 @@ class PaymentScreenState extends State<PaymentScreen> {
         body: SingleChildScrollView(
           padding: EdgeInsets.all(16),
           child: loading
-              ? Padding(padding: EdgeInsets.only(top: 80), child: Center(child: CircularProgressIndicator()))
+              ? Padding(padding: EdgeInsets.only(top: 80), child: const Center(child: DropCarLoader(size: 72)))
               : (a != null && a.accountNumber.validate().isNotEmpty)
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

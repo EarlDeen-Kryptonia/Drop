@@ -8,6 +8,7 @@ import '../design/drop_design.dart';
 import '../design/drop_theme.dart';
 import '../services/drop_money.dart';
 import 'drop_route_screen.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// Airport transfers: its own entry point, not part of the ordinary ride flow.
 /// Airport Drop (zone to airport) and Airport Pickup (airport to zone). Airports, flight fields, eligibility and price all come
@@ -381,7 +382,7 @@ class _DropAirportScreenState extends State<DropAirportScreen> {
       appBar: AppBar(title: const Text('Airport transfers')),
       body: SafeArea(
         child: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: DropCarLoader(size: 72))
             : _loadError != null
                 ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [Text(_loadError!, textAlign: TextAlign.center), const SizedBox(height: 12), TextButton(onPressed: _load, child: const Text('Try again'))])))
                 : a == null

@@ -8,6 +8,7 @@ import '../service/DriverApplicationApi.dart';
 import '../service/ModeController.dart';
 import '../utils/Colors.dart';
 import '../drop/design/drop_theme.dart';
+import '../widgets/drop_car_loader.dart';
 
 const _maxUploadBytes = 5 * 1024 * 1024;
 
@@ -323,7 +324,7 @@ class _DriverApplicationScreenState extends State<DriverApplicationScreen> {
   }
 
   Widget _body() {
-    if (loading) return const Center(child: CircularProgressIndicator());
+    if (loading) return const Center(child: DropCarLoader(size: 72));
     if (loadError != null) {
       return Center(
         child: Padding(

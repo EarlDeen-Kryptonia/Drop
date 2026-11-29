@@ -7,6 +7,7 @@ import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 
 import '../../service/MapConfig.dart';
 import '../../drop/design/drop_theme.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// Downloads the visible area around the driver's current location for offline map viewing.
 /// This stores map tiles only; ride requests, tracking and payments still require connectivity.
@@ -142,7 +143,7 @@ class _OfflineMapsScreenState extends State<OfflineMapsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Offline maps')),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: DropCarLoader(size: 72))
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [

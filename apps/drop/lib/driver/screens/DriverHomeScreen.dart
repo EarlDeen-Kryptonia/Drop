@@ -38,6 +38,7 @@ import '../utils/Colors.dart';
 import 'DocumentsScreen.dart';
 import 'WalletScreen.dart';
 import '../../drop/design/drop_theme.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// Home of driver mode. Online toggle with wallet and document checks done by the server,
 /// location sharing only while online and while the app is open.
@@ -961,7 +962,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       backgroundColor: DropTheme.cardAlt,
       drawer: DrawerComponent(),
       body: loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: DropCarLoader(size: 72))
           : loadError != null
               ? _errorView()
               : Stack(children: [

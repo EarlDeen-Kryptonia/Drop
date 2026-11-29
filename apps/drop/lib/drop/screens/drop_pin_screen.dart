@@ -5,6 +5,7 @@ import 'package:mighty_core/utils/core_enum.dart';
 import '../design/drop_design.dart';
 import '../services/drop_api.dart';
 import '../widgets/drop_phone_field.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// Create or change the 4-digit transaction PIN. If the old PIN is forgotten, the account
 /// password proves it is you.
@@ -100,7 +101,7 @@ class _DropPinScreenState extends State<DropPinScreen> {
       backgroundColor: DropColors.background(context),
       appBar: AppBar(title: Text(_hasPin ? 'Change PIN' : 'Create PIN'), backgroundColor: DropColors.primary, foregroundColor: Colors.white, elevation: 0),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: DropCarLoader(size: 72))
           : SingleChildScrollView(
               padding: const EdgeInsets.all(DropSpacing.lg),
               child: Column(

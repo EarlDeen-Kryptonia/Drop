@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../service/DriverApplicationApi.dart';
 import '../../utils/Colors.dart';
 import '../../drop/design/drop_theme.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// Help & complaints for riders and drivers: send a complaint, follow DROP's replies.
 class DropHelpScreen extends StatefulWidget {
@@ -50,7 +51,7 @@ class _DropHelpScreenState extends State<DropHelpScreen> {
       appBar: AppBar(title: const Text('Help & complaints', style: TextStyle(color: Colors.white))),
       floatingActionButton: FloatingActionButton.extended(onPressed: _new, backgroundColor: primaryColor, foregroundColor: Colors.white, icon: const Icon(Icons.edit_outlined), label: const Text('New complaint')),
       body: loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: DropCarLoader(size: 72))
           : error != null
               ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Text(error!), TextButton(onPressed: _load, child: const Text('Try again'))]))
               : RefreshIndicator(
@@ -202,7 +203,7 @@ class _ComplaintThreadState extends State<_ComplaintThread> {
     return Scaffold(
       appBar: AppBar(title: Text('Complaint #${widget.id}', style: const TextStyle(color: Colors.white))),
       body: loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: DropCarLoader(size: 72))
           : error != null
               ? Center(child: Text(error!))
               : Column(children: [

@@ -6,6 +6,7 @@ import '../../drop/design/drop_design.dart';
 import '../../drop/services/drop_api.dart';
 import '../../drop/widgets/drop_bank_picker.dart';
 import '../../drop/widgets/drop_phone_field.dart';
+import '../../widgets/drop_car_loader.dart';
 
 /// Where a driver is paid: a Nigerian bank, microfinance bank or mobile money account.
 /// The account name is looked up automatically; the driver only confirms it.
@@ -122,7 +123,7 @@ class BankInfoScreenState extends State<BankInfoScreen> {
         elevation: 0,
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: DropCarLoader(size: 72))
           : SingleChildScrollView(
               padding: const EdgeInsets.all(DropSpacing.lg),
               child: Column(
