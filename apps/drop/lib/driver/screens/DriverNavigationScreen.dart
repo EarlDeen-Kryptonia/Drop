@@ -197,7 +197,7 @@ class _DriverNavigationScreenState extends State<DriverNavigationScreen> {
   }
 
   List<DropMarker> get _markers => [
-    if (_position != null) DropMarker(id: 'driver', title: 'You', point: _position!, color: Colors.blue, iconKey: 'car', heading: _heading),
+    if (_position != null) DropMarker(id: 'driver', title: 'You', point: _position!, color: Colors.blue, iconKey: 'car', heading: _heading, glide: true),
     DropMarker(id: 'destination', title: widget.destinationLabel, point: widget.destination, color: Colors.red),
   ];
 
