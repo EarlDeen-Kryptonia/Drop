@@ -13,7 +13,13 @@ const call = async (method, path, token, body) => {
   const r = await fetch(API + path, { method, headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: "Bearer " + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   return { status: r.status, json: await r.json().catch(() => ({})) };
 };
-const sweep = async () => { const r = await fetch(BASE + "/__scheduled?cron=*+*+*+*+*"); if (!r.ok) throw new Error("cron trigger failed " + r.status); await new Promise((x) => setTimeout(x, 1500)); };
+const sweep = async () => {
+  // wrangler dev --test-scheduled: newer versions serve /cdn-cgi/handler/scheduled, older ones /__scheduled
+  let r = await fetch(BASE + "/cdn-cgi/handler/scheduled?cron=*+*+*+*+*");
+  if (r.status === 404) r = await fetch(BASE + "/__scheduled?cron=*+*+*+*+*");
+  if (!r.ok) throw new Error("cron trigger failed " + r.status);
+  await new Promise((x) => setTimeout(x, 2000));
+};
 const s = Math.random().toString(36).slice(2, 8);
 const phone = () => "0803" + Math.floor(1000000 + Math.random() * 8999999);
 const reg = async (type, tag) => (await call("POST", "/register", null, { first_name: "S", last_name: tag + s, email: `${tag}${s}@x.com`, username: `${tag}${s}`, password: "secret123", user_type: type, contact_number: phone() })).json.data;
