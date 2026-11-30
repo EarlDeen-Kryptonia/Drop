@@ -83,10 +83,16 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/rollback/20261213000001_courier.down.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261213000001_courier.sql
 
+      - name: Prove the scheduled-rides migration is reversible (down, then up again)
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/rollback/20261214000001_scheduled_rides.down.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261214000001_scheduled_rides.sql
+
       - name: Start local Worker
         working-directory: worker
         run: |
-          nohup npx wrangler dev --local --ip 127.0.0.1 --port 8787 \
+          nohup npx wrangler dev --local --test-scheduled --ip 127.0.0.1 --port 8787 \
             --var "ADMIN_BOOTSTRAP_TOKEN:$ADMIN_BOOTSTRAP_TOKEN" \
             --var "SESSION_SECRET:$SESSION_SECRET" \
             --var "SETTINGS_ENCRYPTION_KEY:$SETTINGS_ENCRYPTION_KEY" \
@@ -147,6 +153,10 @@ jobs:
       - name: Run DROP Courier integration test
         working-directory: worker
         run: node test/courier-smoke.mjs
+
+      - name: Run scheduled rides integration test
+        working-directory: worker
+        run: node test/scheduled-smoke.mjs
 
       - name: Worker logs on failure
         if: failure()

@@ -105,6 +105,8 @@ jobs:
         run: npx --yes tsx test/pickup.test.ts
       - name: Courier rules unit tests
         run: npx --yes tsx test/courier.test.ts
+      - name: Scheduled ride rules
+        run: npx --yes tsx test/scheduled.test.ts
       - name: Receipt unit tests
         run: npx --yes tsx test/receipt.test.ts
       - name: Chat unit tests

@@ -31,6 +31,7 @@ export const VARIABLES: Record<string, VariableDef> = {
   sender: { label: "Who sent a message", sample: "Your driver", max: 30 },
   document_name: { label: "Document name", sample: "Driver's licence", max: 80 },
   extra_name: { label: "Extra charge name", sample: "Waiting time", max: 60 },
+  when: { label: "Scheduled pickup time", sample: "Mon, 30 Nov, 14:30", max: 40 },
 };
 
 /** Own-property check: names like "constructor" or "__proto__" must never count as variables. */
@@ -74,6 +75,10 @@ export const EVENTS: EventDef[] = [
   E("passenger.welcome", "Welcome", "passenger", "account", "Welcome to DROP", "Hi {{passenger_name}}, your account is ready. Book your first ride.", false, { note: "A new account has no phone registered for push yet, so there is nothing to send to at sign-up." }),
   E("passenger.ride_requested", "Ride request received", "passenger", "booking", "Ride requested", "We are finding a driver for your trip to {{destination}}.", true, { fresh: true }),
   E("passenger.driver_assigned", "Driver assigned", "passenger", "ride", "Driver on the way", "A driver accepted your ride and is heading to you."),
+  E("passenger.scheduled_booked", "Scheduled ride booked", "passenger", "booking", "Ride scheduled", "Pickup {{when}} from {{pickup_location}}. We will remind you before it starts.", true, { fresh: true }),
+  E("passenger.scheduled_reminder", "Scheduled ride reminder", "passenger", "booking", "Your ride is coming up", "Pickup {{when}} from {{pickup_location}}."),
+  E("passenger.scheduled_driver_claimed", "Driver claimed your scheduled ride", "passenger", "booking", "A driver is booked for your ride", "{{driver_name}} will pick you up {{when}}."),
+  E("passenger.scheduled_driver_released", "Driver released your scheduled ride", "passenger", "booking", "We are finding another driver", "Your driver can no longer make it. Your ride for {{when}} is still booked."),
   E("passenger.driver_approaching", "Driver approaching", "passenger", "ride", "Your driver is nearly there", "{{driver_name}} is about {{eta}} away.", false, { note: NOT_YET }),
   E("passenger.driver_arrived", "Driver arrived", "passenger", "ride", "Your driver has arrived", "Your driver is at the pickup point."),
   E("passenger.pickup_otp", "Pickup code", "passenger", "ride", "Your pickup code is ready", "Open DROP to see the code to give your driver.", false, { note: "Not connected: the pickup code is stored hashed and shown in the app. Sending it by push would put it on a locked screen, so this needs a decision first." }),
@@ -105,6 +110,10 @@ export const EVENTS: EventDef[] = [
 
   // ---- Driver ----
   E("driver.new_ride_request", "New ride request", "driver", "booking", "New ride request", "{{fare}} · {{pickup_location}}"),
+  E("driver.scheduled_reminder", "Scheduled ride reminder", "driver", "booking", "Scheduled ride coming up", "Pickup {{when}} from {{pickup_location}}."),
+  E("driver.scheduled_starting", "Scheduled ride starting", "driver", "booking", "Time to head to pickup", "Your scheduled ride starts now. Pickup: {{pickup_location}}."),
+  E("driver.scheduled_cancelled_by_passenger", "Scheduled ride cancelled by passenger", "driver", "booking", "Scheduled ride cancelled", "The passenger cancelled the ride for {{when}}."),
+  E("driver.scheduled_cancelled_by_system", "Scheduled ride went back to the pool", "driver", "booking", "Scheduled ride released", "You could not start your scheduled ride, so it went back to other drivers."),
   E("driver.ride_assigned", "Ride assigned by dispatch", "driver", "booking", "A ride was assigned to you", "Pickup: {{pickup_location}}.", true, { fresh: true }),
   E("driver.airport_booking_assigned", "Airport booking accepted", "driver", "airport", "Airport booking confirmed", "{{airport_name}} {{terminal}}. Pickup: {{pickup_location}}.", true, { fresh: true }),
   E("driver.ride_cancelled_by_passenger", "Ride cancelled by passenger", "driver", "ride", "Ride cancelled", "The passenger cancelled this ride."),
