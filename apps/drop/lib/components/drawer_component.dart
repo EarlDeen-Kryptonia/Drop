@@ -1,3 +1,4 @@
+import 'package:drop/drop/screens/drop_scheduled_screen.dart';
 import 'package:drop/drop/screens/drop_trips_screen.dart';
 import 'package:drop/screens/ReviewsScreen.dart';
 import '../drop/screens/drop_help_screen.dart';
@@ -57,7 +58,7 @@ class _DrawerComponentState extends State<DrawerComponent> {
         launchScreen(context, const DropTripsScreen(driver: false), pageRouteAnimation: slide);
         break;
       case 'scheduled':
-        launchScreen(context, ScheduleRideListScreen(), pageRouteAnimation: slide);
+        launchScreen(context, const DropScheduledScreen(driver: false), pageRouteAnimation: slide);
         break;
       case 'reviews':
         launchScreen(context, ReviewsScreen(), pageRouteAnimation: slide);

@@ -155,8 +155,20 @@ class RideApi {
     required String dropAddress,
     List<Map<String, dynamic>> stops = const [],
     Map<String, dynamic>? airport,
+    String? scheduledAt,
   }) =>
-      _post('ride/estimate', {'pickup': _point(pickupLat, pickupLng, pickupAddress), 'dropoff': _point(dropLat, dropLng, dropAddress), 'stops': stops, if (airport != null) 'airport': airport});
+      _post('ride/estimate', {if (scheduledAt != null) 'scheduled_at': scheduledAt, 'pickup': _point(pickupLat, pickupLng, pickupAddress), 'dropoff': _point(dropLat, dropLng, dropAddress), 'stops': stops, if (airport != null) 'airport': airport});
+
+  // ---- Scheduled rides. The server decides the window, who can claim, and when a ride starts. ----
+
+  /// Passenger: rides booked for later, plus the booking window (`settings`).
+  static Future<Map<String, dynamic>> scheduledRides() => _get('ride/scheduled');
+  static Future<Map<String, dynamic>> cancelScheduled(int id) => _post('ride/scheduled/$id/cancel');
+
+  /// Driver: rides they claimed and open ones they can claim.
+  static Future<Map<String, dynamic>> driverScheduled() => _get('driver/scheduled');
+  static Future<Map<String, dynamic>> claimScheduled(int id) => _post('driver/scheduled/$id/claim');
+  static Future<Map<String, dynamic>> releaseScheduled(int id) => _post('driver/scheduled/$id/release');
 
   /// Airports the admin has switched on, plus which flight fields to ask for. The app never hardcodes airports.
   static Future<Map<String, dynamic>> airports() => _get('airports');
@@ -175,8 +187,10 @@ class RideApi {
     Map<String, dynamic>? airport,
     Map<String, dynamic>? flight,
     Map<String, dynamic>? courier,
+    String? scheduledAt,
   }) =>
       _post('ride/request', {
+        if (scheduledAt != null) 'scheduled_at': scheduledAt,
         if (courier != null) 'courier': courier,
         if (airport != null) 'airport': airport,
         if (flight != null) 'flight': flight,
