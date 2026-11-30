@@ -36,7 +36,7 @@ try {
   ok("the list loads and built-ins are created", list.status === 200 && list.json.total >= 60, JSON.stringify(list.json).slice(0, 200));
   ok("an event that already sent a push starts on", by["passenger.driver_assigned"]?.status === "active" && by["driver.new_ride_request"]?.status === "active");
   ok("newly connected events start off", by["passenger.ride_requested"]?.status === "inactive" && by["driver.airport_booking_assigned"]?.status === "inactive" && by["passenger.airport_pickup_confirmed"]?.status === "inactive");
-  ok("unconnected events say so", by["passenger.scheduled_reminder"]?.connected === false && /Not connected/.test(by["passenger.scheduled_reminder"]?.connection_note ?? ""));
+  ok("unconnected events say so", by["passenger.driver_approaching"]?.connected === false && /Not connected/.test(by["passenger.driver_approaching"]?.connection_note ?? ""));
   ok("built-ins are marked", by["passenger.driver_assigned"]?.is_system === true);
   const again = await call("GET", "/admin/push-templates?limit=100&status=all", A);
   ok("opening the list again does not duplicate built-ins", again.json.total === list.json.total);
