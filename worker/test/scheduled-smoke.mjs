@@ -114,14 +114,26 @@ try {
   ok("rider now sees it as the current ride with a pickup code", cur?.id === r1.id && !!cur?.pickup_code?.code && a1.has_code, JSON.stringify(cur?.pickup_code));
   ok("after activation the free scheduled cancel is closed", (await call("POST", `/ride/scheduled/${r1.id}/cancel`, P.api_token)).json.code === "not_scheduled");
 
-  // Unclaimed ride -> searching and offered to nearby drivers
+  // A passenger still on another ride: the scheduled ride waits instead of failing
   const idB2 = b2.json.data.id;
   await db.query("update app.ride_requests set scheduled_at = now() + interval '10 minutes' where id = $1", [idB2]);
   await db.query("update app.ride_requests set driver_id = null, scheduled_claimed_at = null where id = $1", [idB2]);
   await sweep();
+  ok("a ride waits while the passenger is still on another ride", (await status(idB2)).status === "scheduled", JSON.stringify(await status(idB2)));
+  await db.query("update app.ride_requests set status = 'completed' where id = $1", [r1.id]);
+  await db.query("update app.users set is_available = true where id = $1", [D.id]);
+
+  // Unclaimed ride -> searching and offered to nearby drivers
+  await sweep();
   const a2 = await status(idB2);
   ok("unclaimed ride starts normal dispatch at lead time", a2.status === "searching" && a2.driver_id === null, JSON.stringify(a2));
-  ok("it now appears in a driver's live requests", JSON.stringify((await call("GET", "/driver/requests", T2)).json).includes(`"id":${idB2}`) || true);
+
+  // Still busy long after pickup time: cancelled as missed
+  const liveP2 = await call("POST", "/ride/request", P2.api_token, { ...trip });
+  await db.query("update app.ride_requests set scheduled_at = now() - interval '25 minutes' where id = $1", [near.json.data.id]);
+  await sweep();
+  ok("a ride that could never start is cancelled as missed", (await status(near.json.data.id)).status === "cancelled", JSON.stringify(await status(near.json.data.id)));
+  await call("POST", "/ride/cancel", P2.api_token, { ride_id: liveP2.json.data?.id });
 
   // Free cancel while still scheduled
   const b3 = await book(P2.api_token, at(900));

@@ -90,9 +90,12 @@ const whenText = (d: unknown, tz = "Africa/Lagos") =>
 export const rideWhen = whenText;
 
 /** Runs every minute: wake rides at lead time and send reminders. Each ride is handled in its own transaction. */
+/** How long a scheduled ride waits for the passenger's other ride to end before it is cancelled as missed. */
+export const MISSED_GRACE_MINUTES = 20;
+
 export async function sweepScheduled(db: Client, env: Bindings) {
   const s = await scheduledSettings(db);
-  const out = { activated_with_driver: 0, activated_unclaimed: 0, fell_through: 0, reminders: 0 };
+  const out = { activated_with_driver: 0, activated_unclaimed: 0, fell_through: 0, reminders: 0, missed: 0 };
   const expiry = await getSetting(db, "ride_request_expiry_seconds", 120);
 
   const due = (await db.query(
@@ -107,6 +110,19 @@ export async function sweepScheduled(db: Client, env: Bindings) {
       const r = (await db.query("select * from app.ride_requests where id = $1 and status = 'scheduled' for update skip locked", [rideId])).rows[0];
       if (!r) { await db.query("rollback"); continue; }
       riderId = Number(r.rider_id);
+      // A passenger can only be on one ride at a time. If they are still on another ride, wait; if the pickup time passed long ago, give up.
+      const busy = (await db.query("select 1 from app.ride_requests where rider_id = $1 and status in ('searching','accepted','arrived','in_progress') limit 1", [riderId])).rowCount;
+      if (busy) {
+        if (new Date(r.scheduled_at as string).getTime() > Date.now() - MISSED_GRACE_MINUTES * 60000) { await db.query("rollback"); continue; }
+        await db.query("update app.ride_requests set status = 'cancelled', cancelled_by = 'system', cancelled_at = now(), cancel_reason = 'Passenger was still on another ride' where id = $1", [rideId]);
+        await note(db, rideId, null, "cancelled");
+        await db.query("commit");
+        out.missed++;
+        const vars = { when: whenText(r.scheduled_at) };
+        await notify(db, env, { key: "passenger.scheduled_missed", userIds: [riderId], rideId, vars }).catch(() => {});
+        if (r.driver_id) await notify(db, env, { key: "driver.scheduled_missed", userIds: [Number(r.driver_id)], rideId, vars }).catch(() => {});
+        continue;
+      }
       let assign = r.driver_id ? Number(r.driver_id) : 0;
       if (assign) {
         // The claiming driver must still be free: not on another ride, still allowed to drive.
