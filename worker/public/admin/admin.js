@@ -118,6 +118,7 @@
     { id: "bidding", label: "Fare bidding", group: "Operations", perm: "ride_bid list", render: pageBidding },
     { id: "pickup", label: "Pickup codes", group: "Operations", perm: "pickup_code list", render: pagePickup },
     { id: "courier", label: "DROP Courier", group: "Operations", perm: "courier list", render: pageCourier },
+    { id: "scheduled", label: "Scheduled rides", group: "Operations", perm: "scheduled_rides list", render: pageScheduled },
     { id: "extras", label: "Extra charges", group: "Operations", perm: "ride_extra list", render: pageExtras },
     { id: "sos", label: "Safety Center", group: "Safety", perm: "sos list", render: pageSos },
     { id: "driver-analytics", label: "Driver performance", group: "Insights", perm: "driver_analytics list", render: pageDriverAnalytics },
@@ -2522,6 +2523,57 @@
           bt.addEventListener("click", function () {
             confirmDo("Let the driver complete order #" + x.id + " without the delivery PIN? Use this only if you have confirmed the delivery by other means. This is recorded.", function () {
               api("POST", "/admin/courier-orders/" + x.id + "/override", {}).then(function (z) { toast(z.ok ? z.body.message : errText(z), !z.ok); if (z.ok) pageCourier(root); });
+            });
+          });
+          row.appendChild(bt);
+        }
+        live.appendChild(row);
+      });
+    });
+  }
+
+  function pageScheduled(root) {
+    loading(root);
+    root.textContent = "";
+    root.appendChild(head("Scheduled rides", "Passengers book a pickup time ahead. Any eligible driver can claim a ride early. At the lead time, a claimed ride goes to its driver and an unclaimed one is offered to nearby drivers."));
+    var card = h("div", { class: "card" }, h("div", { class: "t", text: "Timing and limits" }));
+    root.appendChild(card);
+    api("GET", "/admin/scheduled-settings").then(function (r) {
+      var s = (r.body || {}).data || {};
+      var on = select([["1", "On"], ["0", "Off"]], s.enabled === false ? "0" : "1");
+      var mn = num(String(s.min_notice_minutes || 30), "30"), md = num(String(s.max_days_ahead || 7), "7"), ld = num(String(s.lead_minutes || 15), "15"), rc = num(String(s.release_cutoff_minutes == null ? 60 : s.release_cutoff_minutes), "60"), rm = num(String(s.reminder_minutes || 60), "60"), mp = num(String(s.max_per_rider || 3), "3"), ov = num(String(s.driver_overlap_minutes || 90), "90");
+      var out = h("p", { class: "msg" });
+      card.appendChild(field("Allow scheduled rides", on, "When off, passengers cannot book ahead. Rides already booked are kept."));
+      card.appendChild(h("div", { class: "grid2" }, field("Minimum notice (minutes)", mn, "10 to 1440. The earliest pickup a passenger can choose."), field("Furthest ahead (days)", md, "1 to 30.")));
+      card.appendChild(h("div", { class: "grid2" }, field("Lead time (minutes before pickup)", ld, "5 to 120. When the ride starts: claimed goes to the driver, unclaimed goes to nearby drivers. Must be shorter than the minimum notice."), field("Driver can hand back until (minutes before pickup)", rc, "0 to 1440. After this only support can release it.")));
+      card.appendChild(h("div", { class: "grid2" }, field("Reminder (minutes before pickup)", rm, "10 to 1440. Sent to the passenger and the driver. Must be earlier than the lead time."), field("Most scheduled rides per passenger", mp, "1 to 10.")));
+      card.appendChild(field("Driver ride gap (minutes)", ov, "30 to 360. A driver cannot claim two rides closer together than this."));
+      if (can("scheduled_rides edit")) {
+        var save = h("button", { text: "Save", class: "small", style: "margin-top:10px" });
+        save.addEventListener("click", function () {
+          save.disabled = true;
+          api("PUT", "/admin/scheduled-settings", { enabled: on.value === "1", min_notice_minutes: nn(mn), max_days_ahead: nn(md), lead_minutes: nn(ld), release_cutoff_minutes: nn(rc), reminder_minutes: nn(rm), max_per_rider: nn(mp), driver_overlap_minutes: nn(ov) }).then(function (x) { save.disabled = false; if (x.ok) toast("Saved"); else msg(out, errText(x)); });
+        });
+        card.appendChild(save);
+      } else { [on, mn, md, ld, rc, rm, mp, ov].forEach(function (e) { e.disabled = true; }); }
+      card.appendChild(out);
+    });
+    var live = h("div", { class: "card" }, h("div", { class: "t", text: "Upcoming scheduled rides" }));
+    root.appendChild(live);
+    api("GET", "/admin/scheduled-rides").then(function (r) {
+      var list = (r.body || {}).data || [];
+      if (!list.length) live.appendChild(h("div", { class: "empty", text: "No scheduled rides waiting." }));
+      list.forEach(function (x) {
+        var state = x.claimed ? "Driver: " + (x.driver || "claimed") : x.at_risk ? "AT RISK: no driver yet" : "No driver yet";
+        var row = h("div", { class: "row", style: "padding:10px 0;border-top:1px solid var(--line)" },
+          h("div", { class: "t", text: "Ride #" + x.id + " \u00B7 " + new Date(x.scheduled_at).toLocaleString() + " \u00B7 " + state }),
+          h("div", { class: "s", text: "Passenger: " + (x.rider || "") + " \u00B7 " + (x.service || "") + " \u00B7 " + x.currency + " " + x.fare }),
+          h("div", { class: "s", text: (x.pickup || "?") + " \u2192 " + (x.dropoff || "?") }));
+        if (can("scheduled_rides edit")) {
+          var bt = h("button", { text: "Cancel ride", class: "small secondary", style: "margin-top:8px" });
+          bt.addEventListener("click", function () {
+            confirmDo("Cancel scheduled ride #" + x.id + "? The passenger is not charged. This is recorded.", function () {
+              api("POST", "/admin/scheduled-rides/" + x.id + "/cancel", {}).then(function (z) { toast(z.ok ? z.body.message : errText(z), !z.ok); if (z.ok) pageScheduled(root); });
             });
           });
           row.appendChild(bt);

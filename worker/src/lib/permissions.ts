@@ -22,6 +22,7 @@ export const MODULES: { key: string; label: string; actions: string[] }[] = [
   { key: "ride_bid", label: "Fare bidding", actions: ["list", "edit"] },
   { key: "pickup_code", label: "Pickup codes", actions: ["list", "edit"] },
   { key: "courier", label: "DROP Courier (limits, prohibited items, orders)", actions: ["list", "edit"] },
+  { key: "scheduled_rides", label: "Scheduled rides (booking window, timing, upcoming list)", actions: ["list", "edit"] },
   { key: "ride_extra", label: "Extra charges", actions: ["list", "edit"] },
   { key: "sos", label: "Safety Center (SOS and incidents). pii shows names, phones and exact locations", actions: ["list", "edit", "assign", "escalate", "pii"] },
   { key: "complaint", label: "Complaints", actions: ["list", "edit"] },

@@ -12,6 +12,7 @@ import { extraTypes, extrasSettings } from "../lib/extras";
 import { chatUnread } from "../lib/chat";
 import { driverPickupFlags, issuePickupCode, pickupSettings, startAllowedSql, verifyPickup } from "../lib/pickup";
 import { completeRide } from "../lib/ride-settlement";
+import { canRelease, noteScheduled, overlaps, rideWhen, scheduledSettings } from "../lib/scheduled";
 import { deliveryPinPending, driverCourierView, verifyDeliveryPin } from "../lib/courier";
 import { pushLater, pushRideEvent } from "../lib/push";
 import { notifyEmail } from "../lib/email-delivery";
@@ -179,6 +180,85 @@ driverRideRoutes.post("/driver/requests/:id/accept", ...mw, async (c) => {
   }
   const active = await activeOf(c);
   return c.json({ status: true, data: active ? await shapeActive(c, active) : null });
+});
+
+/** Rides booked for later: ones this driver has claimed, and open ones in this driver's ride type that nobody has claimed yet. */
+driverRideRoutes.get("/driver/scheduled", ...mw, async (c) => {
+  const db = c.get("db");
+  const me = c.get("user");
+  const ss = await scheduledSettings(db);
+  const rows = (await db.query(
+    `select r.id, r.status, r.scheduled_at, r.pickup_address, r.dropoff_address, r.fare, r.currency, r.distance, r.distance_unit, r.duration_minutes, r.payment_method,
+            r.driver_id, u.first_name as rider_first_name, s.name as service_name,
+            (select count(*)::int from app.ride_request_stops st where st.ride_request_id = r.id) as stop_count
+       from app.ride_requests r
+       join app.driver_profiles p on p.user_id = $1
+       join app.users u on u.id = r.rider_id
+       join app.services s on s.id = r.service_id
+      where r.status = 'scheduled' and r.scheduled_at > now()
+        and (r.driver_id = $1 or (r.driver_id is null and r.service_id = p.service_id and r.rider_id <> $1))
+      order by r.scheduled_at limit 100`, [me.id])).rows;
+  const now = new Date();
+  return c.json({
+    status: true,
+    data: rows.map((r) => ({
+      id: Number(r.id), scheduled_at: r.scheduled_at, pickup: r.pickup_address, dropoff: r.dropoff_address, fare: Number(r.fare), currency: r.currency,
+      distance: Number(r.distance), distance_unit: r.distance_unit, duration_minutes: r.duration_minutes, payment_method: r.payment_method,
+      rider: r.rider_first_name, service: r.service_name, stops: r.stop_count, mine: Number(r.driver_id) === me.id,
+      can_release: Number(r.driver_id) === me.id && canRelease(ss, new Date(r.scheduled_at as string), now),
+    })),
+    settings: { release_cutoff_minutes: ss.release_cutoff_minutes, lead_minutes: ss.lead_minutes },
+  });
+});
+
+/** Claim a scheduled ride ahead of time. One atomic update decides, like accepting a live request. */
+driverRideRoutes.post("/driver/scheduled/:id/claim", ...mw, async (c) => {
+  const db = c.get("db");
+  const me = c.get("user");
+  const id = Number(c.req.param("id"));
+  const gone = () => c.json({ status: false, code: "request_gone", message: "This ride is no longer available." }, 409);
+  if (!Number.isInteger(id) || id <= 0) return gone();
+  const u = (await db.query("select p.service_id, p.accepts_standard from app.driver_profiles p where p.user_id = $1", [me.id])).rows[0];
+  if (!u) return c.json({ status: false, code: "not_driver", message: "Driver account required." }, 403);
+  if (u.accepts_standard === false) return c.json({ status: false, code: "standard_requests_off", message: "Standard ride requests are turned off in your settings." }, 403);
+  const block = await driverOnlineBlock(db, me.id, u.service_id);
+  if (block) return c.json({ status: false, ...block }, 403);
+  const ss = await scheduledSettings(db);
+  await db.query("begin");
+  try {
+    const ride = (await db.query("select id, scheduled_at, rider_id from app.ride_requests where id = $1 and status = 'scheduled' and driver_id is null and service_id = $2 and rider_id <> $3 for update", [id, u.service_id, me.id])).rows[0];
+    if (!ride || new Date(ride.scheduled_at as string).getTime() - Date.now() < ss.lead_minutes * 60000) { await db.query("rollback"); return gone(); }
+    const mine = (await db.query("select scheduled_at from app.ride_requests where driver_id = $1 and status = 'scheduled'", [me.id])).rows;
+    const at = new Date(ride.scheduled_at as string);
+    if (mine.some((m) => overlaps(ss, new Date(m.scheduled_at as string), at))) {
+      await db.query("rollback");
+      return c.json({ status: false, code: "scheduled_clash", message: `You already have a scheduled ride within ${ss.driver_overlap_minutes} minutes of that time.` }, 409);
+    }
+    await db.query("update app.ride_requests set driver_id = $2, scheduled_claimed_at = now() where id = $1", [id, me.id]);
+    await noteScheduled(db, id, me.id, "claimed");
+    await db.query("commit");
+    pushLater(c, notify(db, c.env, { key: "passenger.scheduled_driver_claimed", userIds: [Number(ride.rider_id)], rideId: id, vars: { driver_name: String((me as { first_name?: string }).first_name ?? "Your driver"), when: rideWhen(at) }, data: { type: "ride", event: "scheduled_claimed", ride_id: String(id) } }));
+  } catch (e) {
+    await db.query("rollback").catch(() => {});
+    throw e;
+  }
+  return c.json({ status: true });
+});
+
+/** Hand a claimed ride back to the pool. Allowed until the cutoff before pickup (an Admin setting). */
+driverRideRoutes.post("/driver/scheduled/:id/release", ...mw, async (c) => {
+  const db = c.get("db");
+  const me = c.get("user");
+  const id = Number(c.req.param("id"));
+  const ss = await scheduledSettings(db);
+  const row = (await db.query("select scheduled_at, rider_id from app.ride_requests where id = $1 and driver_id = $2 and status = 'scheduled'", [id, me.id])).rows[0];
+  if (!row) return c.json({ status: false, code: "not_yours", message: "That ride is not claimed by you." }, 409);
+  if (!canRelease(ss, new Date(row.scheduled_at as string))) return c.json({ status: false, code: "too_late", message: `It is too late to hand this ride back (${ss.release_cutoff_minutes} minutes before pickup). Contact DROP support if you cannot make it.` }, 409);
+  const r = await db.query("update app.ride_requests set driver_id = null, scheduled_claimed_at = null where id = $1 and driver_id = $2 and status = 'scheduled'", [id, me.id]);
+  if (!r.rowCount) return c.json({ status: false, code: "not_yours", message: "That ride changed. Please check again." }, 409);
+  await noteScheduled(db, id, me.id, "released");
+  pushLater(c, notify(db, c.env, { key: "passenger.scheduled_driver_released", userIds: [Number(row.rider_id)], rideId: id, vars: { when: rideWhen(row.scheduled_at) }, data: { type: "ride", event: "scheduled_released", ride_id: String(id) } }));
+  return c.json({ status: true });
 });
 
 /** Not interested: the request is hidden from this driver only. */

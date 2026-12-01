@@ -14,6 +14,7 @@ import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { currencyInfo, userCurrency } from "../lib/currency";
 import { readBody, validationFailed } from "../lib/legacy";
 import { quoteRide, listRideTypes } from "../lib/ride-pricing";
+import { checkWindow, noteScheduled, rideWhen, scheduledSettings } from "../lib/scheduled";
 import { checkCourierLimits, courierInput, courierSettings, createCourierOrder, senderCourierView } from "../lib/courier";
 import { AIRPORT_COLS, AIRPORT_JOIN, airportFare, airportView, pickPriceRule } from "../lib/airports";
 import { loadFlightConfig, validateFlight } from "../lib/airport-flight";
@@ -42,7 +43,7 @@ const point = z.object({
   address: z.string().trim().max(300).optional(),
 });
 const airportInput = z.object({ id: z.coerce.number().int().positive(), direction: z.enum(["drop", "pickup"], { error: "Choose Airport Drop or Airport Pickup." }) });
-const tripSchema = z.object({ pickup: point, dropoff: point, stops: z.array(point).max(20).default([]), airport: airportInput.optional() });
+const tripSchema = z.object({ pickup: point, dropoff: point, stops: z.array(point).max(20).default([]), airport: airportInput.optional(), scheduled_at: z.string().datetime({ offset: true, error: "Choose a pickup date and time." }).optional() });
 const requestSchema = tripSchema.extend({
   service_id: z.coerce.number().int().positive({ error: "Choose a ride type." }),
   payment_method: z.enum(["cash", "wallet", "card", "virtual_account"], { error: "Choose how you will pay." }),
@@ -75,6 +76,7 @@ const ride = (r: Row) => ({
   paid_with: r.paid_with ?? null,
   completed_at: r.completed_at ?? null,
   expires_at: r.expires_at,
+  scheduled_at: r.scheduled_at ?? null,
   created_at: r.created_at,
   eta: rideEta(r),
   driver: r.driver_id
@@ -135,7 +137,13 @@ rideRoutes.post("/ride/estimate", ...mw, async (c) => {
   if (!p.success) return validationFailed(c, { trip: [p.error.issues[0].message] });
   const maxStops = Math.max(0, Math.min(20, await getSetting(c.get("db"), "ride_max_additional_stops", 3)));
   if (p.data.stops.length > maxStops) return validationFailed(c, { stops: [`You can add up to ${maxStops} additional stop(s) to this trip.`] });
-  const q = await quoteRide(c.get("db"), c.env, p.data.pickup, p.data.dropoff, p.data.stops, p.data.airport);
+  const sched = p.data.scheduled_at ? new Date(p.data.scheduled_at) : undefined;
+  if (sched) {
+    if (p.data.airport) return validationFailed(c, { scheduled_at: ["Airport bookings cannot be scheduled yet."] });
+    const bad = checkWindow(await scheduledSettings(c.get("db")), sched);
+    if (bad) return validationFailed(c, { scheduled_at: [bad] });
+  }
+  const q = await quoteRide(c.get("db"), c.env, p.data.pickup, p.data.dropoff, p.data.stops, p.data.airport, sched);
   if (!q.ok) return c.json({ status: false, code: q.code, message: q.message }, 422);
   return c.json({
     airport: q.airport ? { id: q.airport.airport.id, name: q.airport.airport.name, iata_code: q.airport.airport.iata_code, direction: q.airport.direction, terminals: q.airport.airport.terminals, pickup_instructions: q.airport.airport.pickup_instructions, flight_tracking: false, flight_fields: (await loadFlightConfig(c.get("db")))[q.airport.direction] } : null,
@@ -163,14 +171,28 @@ rideRoutes.post("/ride/request", ...mw, async (c) => {
   const db = c.get("db");
   const me = c.get("user");
   await expireStale(c);
-  if (await currentOf(c)) return c.json({ status: false, code: "already_has_ride", message: "You already have a ride in progress." }, 409);
-  // One way of booking at a time: a live bid must be finished or cancelled before a standard request.
-  if ((await db.query("select 1 from app.ride_bids where rider_id = $1 and status = 'open' and expires_at > now() limit 1", [me.id])).rowCount)
-    return c.json({ status: false, code: "bid_in_progress", message: "You have a bid open. Cancel it first to book a standard ride." }, 409);
+  const sched = p.data.scheduled_at ? new Date(p.data.scheduled_at) : undefined;
+  if (!sched) {
+    if (await currentOf(c)) return c.json({ status: false, code: "already_has_ride", message: "You already have a ride in progress." }, 409);
+    // One way of booking at a time: a live bid must be finished or cancelled before a standard request.
+    if ((await db.query("select 1 from app.ride_bids where rider_id = $1 and status = 'open' and expires_at > now() limit 1", [me.id])).rowCount)
+      return c.json({ status: false, code: "bid_in_progress", message: "You have a bid open. Cancel it first to book a standard ride." }, 409);
+  } else {
+    // A ride for later: its own window and limits. It does not block a ride the passenger wants right now.
+    const ss = await scheduledSettings(db);
+    const bad = checkWindow(ss, sched);
+    if (bad) return validationFailed(c, { scheduled_at: [bad] });
+    if (p.data.airport) return validationFailed(c, { scheduled_at: ["Airport bookings cannot be scheduled yet."] });
+    const held = Number((await db.query("select count(*)::int n from app.ride_requests where rider_id = $1 and status = 'scheduled'", [me.id])).rows[0].n);
+    if (held >= ss.max_per_rider) return c.json({ status: false, code: "too_many_scheduled", message: `You can have up to ${ss.max_per_rider} scheduled rides at a time.` }, 409);
+    const clash = (await db.query(
+      "select 1 from app.ride_requests where rider_id = $1 and status = 'scheduled' and abs(extract(epoch from (scheduled_at - $2::timestamptz))) < 1800 limit 1", [me.id, sched.toISOString()])).rowCount;
+    if (clash) return c.json({ status: false, code: "scheduled_clash", message: "You already have a ride scheduled within 30 minutes of that time." }, 409);
+  }
 
   const maxStops = Math.max(0, Math.min(20, await getSetting(db, "ride_max_additional_stops", 3)));
   if (p.data.stops.length > maxStops) return validationFailed(c, { stops: [`You can add up to ${maxStops} additional stop(s) to this trip.`] });
-  const q = await quoteRide(db, c.env, p.data.pickup, p.data.dropoff, p.data.stops, p.data.airport);
+  const q = await quoteRide(db, c.env, p.data.pickup, p.data.dropoff, p.data.stops, p.data.airport, sched);
   if (!q.ok) return c.json({ status: false, code: q.code, message: q.message }, 422);
   const type = q.ride_types.find((t) => t.id === p.data.service_id);
   if (!type) return c.json({ status: false, code: "ride_type_unavailable", message: "That ride type is not available for this trip right now." }, 422);
@@ -179,6 +201,7 @@ rideRoutes.post("/ride/request", ...mw, async (c) => {
   const isCourier = (await db.query("select category from app.services where id = $1", [type.id])).rows[0]?.category === "delivery";
   let courier: ReturnType<typeof courierInput.parse> | null = null;
   if (isCourier) {
+    if (sched) return validationFailed(c, { scheduled_at: ["Courier orders cannot be scheduled yet."] });
     if (p.data.airport) return validationFailed(c, { courier: ["Courier orders cannot be airport bookings."] });
     const cp = courierInput.safeParse(p.data.courier ?? {});
     if (!cp.success) return validationFailed(c, { courier: [cp.error.issues[0].message] });
@@ -203,7 +226,7 @@ rideRoutes.post("/ride/request", ...mw, async (c) => {
   if (p.data.payment_method === "wallet") {
     if ((await userCurrency(db, me.id)) !== q.region.currency) return c.json({ status: false, code: "wallet_currency", message: `Your wallet is in ${await userCurrency(db, me.id)}, but this ride is priced in ${q.region.currency}. Choose cash.` }, 422);
     const bal = Number((await db.query("select balance from app.wallets where user_id = $1 and kind = 'rider'", [me.id])).rows[0]?.balance ?? 0);
-    if (bal < fare.total) return c.json({ status: false, code: "insufficient_wallet", message: `Your wallet balance is too low for this ride. Fare ${fare.total}, balance ${bal}.`, fare: fare.total, balance: bal }, 422);
+    if (!sched && bal < fare.total) return c.json({ status: false, code: "insufficient_wallet", message: `Your wallet balance is too low for this ride. Fare ${fare.total}, balance ${bal}.`, fare: fare.total, balance: bal }, 422);
   }
 
   // Airport bookings carry flight/meeting details; the admin decides which fields are required.
@@ -219,11 +242,11 @@ rideRoutes.post("/ride/request", ...mw, async (c) => {
     await db.query("begin");
     const ins = await db.query(
       `insert into app.ride_requests (rider_id, service_id, region_id, pickup_lat, pickup_lng, pickup_address, dropoff_lat, dropoff_lng, dropoff_address,
-              distance, distance_unit, duration_minutes, route_source, fare, fare_breakdown, options, payment_method, expires_at, currency, airport_id, airport_direction, flight)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, now() + make_interval(secs => $18), $19, $20, $21, $22::jsonb)
+              distance, distance_unit, duration_minutes, route_source, fare, fare_breakdown, options, payment_method, expires_at, currency, airport_id, airport_direction, flight, status, scheduled_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, now() + make_interval(secs => $18), $19, $20, $21, $22::jsonb, $23, $24)
        returning id`,
       [me.id, type.id, q.region.id, p.data.pickup.lat, p.data.pickup.lng, p.data.pickup.address ?? null, p.data.dropoff.lat, p.data.dropoff.lng, p.data.dropoff.address ?? null,
-        q.distance, q.region.distance_unit, q.route.duration_minutes, q.route.source, fare.total, JSON.stringify(fare), JSON.stringify(options), p.data.payment_method, expiry, q.region.currency, q.airport?.airport.id ?? null, q.airport?.direction ?? null, flight ? JSON.stringify(flight) : null],
+        q.distance, q.region.distance_unit, q.route.duration_minutes, q.route.source, fare.total, JSON.stringify(fare), JSON.stringify(options), p.data.payment_method, expiry, q.region.currency, q.airport?.airport.id ?? null, q.airport?.direction ?? null, flight ? JSON.stringify(flight) : null, sched ? "scheduled" : "searching", sched ? sched.toISOString() : null],
     );
     const rideId = Number(ins.rows[0].id);
     for (let i = 0; i < p.data.stops.length; i++) {
@@ -232,8 +255,14 @@ rideRoutes.post("/ride/request", ...mw, async (c) => {
         [rideId, i + 1, stop.lat, stop.lng, stop.address ?? null]);
     }
     if (courier) await createCourierOrder(db, c.env.SETTINGS_ENCRYPTION_KEY, rideId, courier);
+    if (sched) await noteScheduled(db, rideId, me.id, "booked");
     await db.query("commit");
     const row = (await db.query(`${RIDE_SELECT} where r.id = $1`, [rideId])).rows[0];
+    if (sched) {
+      // Nothing is dispatched yet: drivers see it in their Scheduled list and the sweep wakes it up at lead time.
+      pushLater(c, notify(db, c.env, { key: "passenger.scheduled_booked", userIds: [me.id], rideId, vars: { when: rideWhen(sched, q.region.timezone), pickup_location: p.data.pickup.address ?? "" }, data: { type: "ride", event: "scheduled", ride_id: String(rideId) } }));
+      return c.json({ status: true, data: ride(row) }, 201);
+    }
     pushLater(c, pushNearbyDrivers(db, c.env, rideId));
     // Confirmation to the passenger. Airport bookings have their own templates. Both start switched off (see ensureSystemTemplates).
     pushLater(c, notify(db, c.env, {
@@ -248,6 +277,29 @@ rideRoutes.post("/ride/request", ...mw, async (c) => {
     if ((e as { code?: string }).code === "23505") return c.json({ status: false, code: "already_has_ride", message: "You already have a ride in progress." }, 409);
     throw e;
   }
+});
+
+/** The passenger's rides booked for later. */
+rideRoutes.get("/ride/scheduled", ...mw, async (c) => {
+  const db = c.get("db");
+  const rows = (await db.query(`${RIDE_SELECT} where r.rider_id = $1 and r.status = 'scheduled' order by r.scheduled_at`, [c.get("user").id])).rows;
+  const ss = await scheduledSettings(db);
+  return c.json({ status: true, data: rows.map((r) => ({ ...ride(r), driver_claimed: !!r.driver_id })), settings: { enabled: ss.enabled, min_notice_minutes: ss.min_notice_minutes, max_days_ahead: ss.max_days_ahead, lead_minutes: ss.lead_minutes } });
+});
+
+/** Cancel a ride that is still waiting for its time. Free: it has not started. Once it starts, the normal cancel and its fee rules apply. */
+rideRoutes.post("/ride/scheduled/:id/cancel", ...mw, async (c) => {
+  const db = c.get("db");
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ status: false, code: "not_found", message: "That ride was not found." }, 404);
+  const r = await db.query(
+    `update app.ride_requests set status = 'cancelled', cancelled_by = 'rider', cancelled_at = now(), cancel_reason = 'Scheduled ride cancelled'
+      where id = $1 and rider_id = $2 and status = 'scheduled' returning id, driver_id, scheduled_at, pickup_address`, [id, c.get("user").id]);
+  if (!r.rowCount) return c.json({ status: false, code: "not_scheduled", message: "That ride has already started or was cancelled. Use Cancel ride on the home screen." }, 409);
+  await noteScheduled(db, id, c.get("user").id, "cancelled");
+  const row = r.rows[0];
+  if (row.driver_id) pushLater(c, notify(db, c.env, { key: "driver.scheduled_cancelled_by_passenger", userIds: [Number(row.driver_id)], rideId: id, vars: { when: rideWhen(row.scheduled_at) } }));
+  return c.json({ status: true, id });
 });
 
 /** What the sender needs before booking a courier order: the Admin limits and the prohibited-items list. */

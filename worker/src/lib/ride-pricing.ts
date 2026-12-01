@@ -51,7 +51,7 @@ export async function regionAt(db: Client, p: LatLng) {
 }
 
 /** Everything the app needs to show prices for a trip, all from admin data. The server is the only place fares are computed. */
-export async function quoteRide(db: Client, env: Bindings, pickup: LatLng, dropoff: LatLng, stops: LatLng[] = [], airportReq?: { id: number; direction: unknown }): Promise<Quote> {
+export async function quoteRide(db: Client, env: Bindings, pickup: LatLng, dropoff: LatLng, stops: LatLng[] = [], airportReq?: { id: number; direction: unknown }, schedule?: Date): Promise<Quote> {
   // Airport booking: the server decides which end is the airport and that the other end is in the airport's active zone.
   let airportCtx: { airport: Airport; direction: AirportDirection; rules: PriceRule[] } | null = null;
   if (airportReq) {
@@ -93,10 +93,10 @@ export async function quoteRide(db: Client, env: Bindings, pickup: LatLng, dropo
         where s.region_id = $1 and s.status and s.deleted_at is null and $3 = any(s.booking_modes)
           and (s.working_hours is null or case
                 when (s.working_hours->>'from')::time <= (s.working_hours->>'to')::time
-                  then (now() at time zone $2)::time between (s.working_hours->>'from')::time and (s.working_hours->>'to')::time
-                else (now() at time zone $2)::time >= (s.working_hours->>'from')::time or (now() at time zone $2)::time <= (s.working_hours->>'to')::time end)
+                  then ($4::timestamptz at time zone $2)::time between (s.working_hours->>'from')::time and (s.working_hours->>'to')::time
+                else ($4::timestamptz at time zone $2)::time >= (s.working_hours->>'from')::time or ($4::timestamptz at time zone $2)::time <= (s.working_hours->>'to')::time end)
         order by s.sort_order, s.id`,
-      [region.id, region.timezone, airportCtx ? "airport" : "now"],
+      [region.id, region.timezone, airportCtx ? "airport" : schedule ? "scheduled" : "now", (schedule ?? new Date()).toISOString()],
     )
   ).rows;
 

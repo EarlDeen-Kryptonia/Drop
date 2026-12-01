@@ -15,6 +15,8 @@ import '../components/RouteGeometry.dart';
 import '../components/TripRoute.dart';
 import '../components/drawer_component.dart';
 import '../drop/services/drop_money.dart';
+import '../drop/services/drop_schedule.dart';
+import '../drop/widgets/drop_schedule_row.dart';
 import '../drop/widgets/drop_email_prompt.dart';
 import '../drop/widgets/drop_eta.dart';
 import '../drop/widgets/drop_pickup.dart';
@@ -102,6 +104,8 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
   int? selectedType;
   String payment = 'cash';
   final Set<int> extras = {};
+  DateTime? scheduledFor; // a pickup time chosen for later; null means ride now
+  Map<String, dynamic> scheduleSettings = {};
 
   Map<String, dynamic>? ride; // the open ride
   int? lastRideId;
@@ -548,6 +552,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
         dropLng: center.longitude,
         dropAddress: drop,
         stops: List<Map<String, dynamic>>.from(additionalStops),
+        scheduledAt: scheduledFor == null ? null : DropSchedule.apiTime(scheduledFor!),
       );
       dropAddress = drop;
       final types = _l(quote['ride_types']);
@@ -585,6 +590,41 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     return sum;
   }
 
+  /// Choose a pickup time for later. The booking window comes from the server (Admin settings).
+  Future<void> _chooseSchedule() async {
+    if (busy) return;
+    if (scheduleSettings.isEmpty) {
+      try {
+        scheduleSettings = _m((await RideApi.scheduledRides())['settings']);
+      } on ApiFailure catch (e) {
+        _say(e.message);
+        return;
+      }
+    }
+    if (scheduleSettings['enabled'] == false) {
+      _say('Scheduled rides are not available right now.');
+      return;
+    }
+    final minNotice = (scheduleSettings['min_notice_minutes'] as num?)?.toInt() ?? 30;
+    final maxDays = (scheduleSettings['max_days_ahead'] as num?)?.toInt() ?? 7;
+    if (!mounted) return;
+    final at = await dropPickPickupTime(context, minNoticeMinutes: minNotice, maxDaysAhead: maxDays, initial: scheduledFor);
+    if (at == null || !mounted) return;
+    final bad = DropSchedule.check(at, DateTime.now(), minNoticeMinutes: minNotice, maxDaysAhead: maxDays);
+    if (bad != null) {
+      _say(bad);
+      return;
+    }
+    setState(() => scheduledFor = at);
+    await _confirmDropoff(); // prices and ride types depend on the pickup time
+  }
+
+  Future<void> _rideNow() async {
+    if (busy || scheduledFor == null) return;
+    setState(() => scheduledFor = null);
+    await _confirmDropoff();
+  }
+
   Future<void> _requestRide() async {
     final t = _type;
     if (t.isEmpty || busy) return;
@@ -601,10 +641,19 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
         paymentMethod: payment,
         optionIds: extras.toList(),
         stops: List<Map<String, dynamic>>.from(additionalStops),
+        scheduledAt: scheduledFor == null ? null : DropSchedule.apiTime(scheduledFor!),
       );
-      _setRide(_m(res['data']));
+      if (scheduledFor != null) {
+        final when = DropSchedule.when(scheduledFor!, DateTime.now());
+        _newRide();
+        _say('Ride scheduled for $when. Find it under Scheduled rides in the menu.');
+      } else {
+        _setRide(_m(res['data']));
+      }
     } on ApiFailure catch (e) {
-      if (e.unconfirmed) {
+      if (e.unconfirmed && scheduledFor != null) {
+        _say('We could not confirm your booking. Check Scheduled rides in the menu before booking again.');
+      } else if (e.unconfirmed) {
         // The request may have reached DROP. Never guess and never send it twice: ask the server what really happened.
         await _reconcileRequest();
       } else {
@@ -638,7 +687,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
   Map<String, dynamic> get _bidInfo => _m(_m(_m(quote['bidding'])['per_type'])['$selectedType']);
 
   /// Only when the server says bidding is on for this trip and ride type. Standard booking is always there either way.
-  bool get _bidAllowed => phase == _Phase.choose && _m(quote['bidding'])['enabled'] == true && _bidInfo['enabled'] == true;
+  bool get _bidAllowed => phase == _Phase.choose && scheduledFor == null && _m(quote['bidding'])['enabled'] == true && _bidInfo['enabled'] == true;
 
   /// The server prices a bid with the chosen extras included, so the shown range is scaled to match. The server still has the last word.
   double get _bidScale {
@@ -861,6 +910,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
       finished = null;
       ride = null;
       quote = {};
+      scheduledFor = null;
       additionalStops.clear();
       phase = _Phase.plan;
     });
@@ -1298,6 +1348,8 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
               ]),
             ],
             const SizedBox(height: 6),
+            DropScheduleRow(scheduledFor: scheduledFor, onNow: _rideNow, onPick: _chooseSchedule),
+            const SizedBox(height: 6),
             Wrap(spacing: 8, children: [
               for (final m in methods)
                 ChoiceChip(label: Text(m == 'cash' ? 'Cash' : (m == 'wallet' ? 'Wallet' : (m == 'card' ? 'Card' : m))), selected: payment == m, onSelected: (_) => setState(() => payment = m)),
@@ -1312,7 +1364,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
             onPressed: (busy || t.isEmpty) ? null : _requestRide,
             child: busy
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : Text(t.isEmpty ? 'Choose a ride' : 'Request ${t['name']} · ${_money(_total, quote['currency'])}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                : Text(t.isEmpty ? 'Choose a ride' : '${scheduledFor == null ? 'Request' : 'Schedule'} ${t['name']} · ${_money(_total, quote['currency'])}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           ),
         ),
         if (_bidAllowed) ...[

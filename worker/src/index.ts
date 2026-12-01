@@ -14,6 +14,7 @@ import { adminPayMyRideRoutes } from "./routes/admin-paymyride";
 import { adminUserRoutes } from "./routes/admin-users";
 import { adminRideRoutes } from "./routes/admin-rides";
 import { adminCourierRoutes } from "./routes/admin-courier";
+import { adminScheduledRoutes } from "./routes/admin-scheduled";
 import { adminDocumentRoutes } from "./routes/admin-documents";
 import { payoutRoutes, adminPayoutRoutes } from "./routes/payouts";
 import { adminBankRoutes } from "./routes/admin-banks";
@@ -50,6 +51,7 @@ import { rideBidRoutes } from "./routes/ride-bids";
 import { sweepBids } from "./lib/bidding";
 import { sweepCalls } from "./lib/calls";
 import { purgeOldChat } from "./lib/chat";
+import { sweepScheduled } from "./lib/scheduled";
 import { sweepRides } from "./lib/ride-sweep";
 import { driverApplicationRoutes } from "./routes/driver-application";
 import { adminDriverApplicationRoutes } from "./routes/admin-driver-applications";
@@ -137,6 +139,7 @@ app.route("/api", adminPayMyRideRoutes);
 app.route("/api", adminUserRoutes);
 app.route("/api", adminRideRoutes);
 app.route("/api", adminCourierRoutes);
+app.route("/api", adminScheduledRoutes);
 app.route("/api", adminDocumentRoutes);
 app.route("/api", payoutRoutes);
 app.route("/api", adminPayoutRoutes);
@@ -167,7 +170,7 @@ export default {
       (async () => {
         const db = await connectDb(env.HYPERDRIVE.connectionString);
         try {
-          console.log("ride sweep", JSON.stringify(await sweepRides(db)), "chat purged", await purgeOldChat(db, env), "calls closed", await sweepCalls(db, env), "bids closed", JSON.stringify(await sweepBids(db, env)), "pushes retried", await retryPushes(db, env), "emails retried", await retryEmails(db, env));
+          console.log("ride sweep", JSON.stringify(await sweepRides(db)), "scheduled", JSON.stringify(await sweepScheduled(db, env)), "chat purged", await purgeOldChat(db, env), "calls closed", await sweepCalls(db, env), "bids closed", JSON.stringify(await sweepBids(db, env)), "pushes retried", await retryPushes(db, env), "emails retried", await retryEmails(db, env));
         } finally {
           await db.end();
         }

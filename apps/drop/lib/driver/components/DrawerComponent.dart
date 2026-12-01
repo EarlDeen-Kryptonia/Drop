@@ -1,3 +1,4 @@
+import 'package:drop/drop/screens/drop_scheduled_screen.dart';
 import 'package:drop/drop/screens/drop_trips_screen.dart';
 import 'package:drop/service/DriverApplicationApi.dart';
 import 'package:drop/drop/screens/drop_sounds_screen.dart';
@@ -19,7 +20,6 @@ import '../screens/EmergencyContactScreen.dart';
 import '../screens/FAQ_Screen.dart';
 import '../screens/RewardListScreen.dart';
 import '../screens/RidesListScreen.dart';
-import '../screens/ScheduleRideListScreen.dart';
 import '../screens/SettingScreen.dart';
 import '../screens/VehicleScreen.dart';
 import '../screens/WalletScreen.dart';
@@ -92,7 +92,7 @@ class _DrawerComponentState extends State<DrawerComponent> {
         launchScreen(context, const DropTripsScreen(driver: true), pageRouteAnimation: slide);
         break;
       case 'scheduled':
-        launchScreen(context, ScheduleRideListScreen(), pageRouteAnimation: slide);
+        launchScreen(context, const DropScheduledScreen(driver: true), pageRouteAnimation: slide);
         break;
       case 'reviews':
         launchScreen(context, ReviewsListScreen(), pageRouteAnimation: slide);
