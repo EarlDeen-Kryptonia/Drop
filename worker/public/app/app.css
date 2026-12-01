@@ -289,3 +289,29 @@ body { min-height:100dvh; background:#f4f5f6; }
 }
 
 .mode-row[hidden] { display:none; }
+
+
+/* ===== Navigation bar: line icons, a soft pill behind the active icon (phone), a segmented control (desktop). ===== */
+#appNavigation.app-navigation { background:#fff; }
+#appNavigation .app-nav-item { position:relative; color:var(--ink-mute); background:transparent; box-shadow:none; transition:color .15s ease; -webkit-tap-highlight-color:transparent; }
+#appNavigation .app-nav-item:hover { color:var(--ink); }
+#appNavigation .nav-ic { display:grid; place-items:center; line-height:0; transition:background .18s ease, transform .18s ease; }
+#appNavigation .nav-ic svg { display:block; }
+#appNavigation .nav-lb { font-weight:600; letter-spacing:.005em; }
+#appNavigation .app-nav-item.active { color:var(--drop-red-deep); background:transparent; box-shadow:none; }
+#appNavigation .app-nav-item.active .nav-lb { font-weight:800; }
+#appNavigation .app-nav-item.active .nav-ic svg { stroke-width:2.2; }
+#appNavigation .app-nav-item.active svg path:first-child, #appNavigation .app-nav-item.active svg rect { fill:rgba(221,51,21,.12); }
+#appNavigation .app-nav-item:active .nav-ic { transform:scale(.92); }
+@media (min-width: 641px) {
+  #appNavigation.app-navigation { display:inline-flex; gap:.25rem; padding:.3rem; border-radius:999px; background:var(--warm); border:1px solid var(--line); margin:.25rem auto 1.25rem; position:relative; left:50%; transform:translateX(-50%); }
+  #appNavigation .app-nav-item { flex-direction:row; gap:.5rem; min-width:0; padding:.55rem 1.1rem; border-radius:999px; font-size:.95rem; }
+  #appNavigation .app-nav-item.active { color:#fff; background:var(--drop-red); box-shadow:0 2px 8px rgba(221,51,21,.28); }
+  #appNavigation .app-nav-item.active svg path:first-child, #appNavigation .app-nav-item.active svg rect { fill:rgba(255,255,255,.18); }
+}
+@media (max-width: 640px) {
+  #appNavigation.app-navigation { padding:.35rem .5rem calc(.4rem + env(safe-area-inset-bottom)); border-radius:20px 20px 0 0; box-shadow:0 -4px 22px rgba(0,0,0,.09); gap:0; }
+  #appNavigation .app-nav-item { flex-direction:column; gap:.15rem; padding:.25rem 0 .2rem; font-size:.72rem; border-radius:12px; }
+  #appNavigation .nav-ic { width:3.6rem; height:2rem; border-radius:999px; }
+  #appNavigation .app-nav-item.active .nav-ic { background:rgba(221,51,21,.12); }
+}
