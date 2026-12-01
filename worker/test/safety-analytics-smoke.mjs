@@ -18,7 +18,9 @@ const s = Math.random().toString(36).slice(2, 8);
 const phone = () => "0803" + Math.floor(1000000 + Math.random() * 8999999);
 const reg = async (type, tag) => (await call("POST", "/register", null, { first_name: "Sf", last_name: tag + s, email: `${tag}${s}@x.com`, username: `${tag}${s}`, password: "secret123", user_type: type, contact_number: phone() })).json.data;
 const A = (await call("POST", "/login", null, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD, user_type: "admin" })).json.data?.api_token;
-const today = new Date().toISOString().slice(0, 10);
+// The reports are cut by the business day in Africa/Lagos (UTC+1), so "today" must be the Lagos date, not the UTC date.
+// Using the UTC date made this test fail when CI ran between midnight Lagos and midnight UTC.
+const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(new Date());
 
 const was = (await db.query("select id from app.regions where status")).rows.map((r) => r.id);
 const ids = [];
