@@ -92,38 +92,50 @@
 </div>
 <p id="homeMsg" class="msg" aria-live="polite"></p>
 <nav id="appNavigation" class="app-navigation" aria-label="App navigation" hidden>
-  <button type="button" class="app-nav-item active" data-screen="home"><span aria-hidden="true">⌂</span><span>Home</span></button>
-  <button type="button" class="app-nav-item" data-screen="trips"><span aria-hidden="true">↗</span><span>Trips</span></button>
-  <button type="button" class="app-nav-item" data-screen="wallet"><span aria-hidden="true">▣</span><span>Wallet</span></button>
-  <button type="button" class="app-nav-item" data-screen="profile"><span aria-hidden="true">◉</span><span>Profile</span></button>
-  <button type="button" class="app-nav-item" data-screen="help"><span aria-hidden="true">?</span><span>Help</span></button>
+  <button type="button" class="app-nav-item active" data-screen="home"><span class="nav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10.8 12 3.5l8.5 7.3V19a1.5 1.5 0 0 1-1.5 1.5h-4v-5.5h-6v5.5H5A1.5 1.5 0 0 1 3.5 19z"/></svg></span><span class="nav-lb">Home</span></button>
+  <button type="button" class="app-nav-item" data-screen="trips"><span class="nav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span><span class="nav-lb">Trips</span></button>
+  <button type="button" class="app-nav-item" data-screen="wallet"><span class="nav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5A2 2 0 0 1 6.5 5.5h10.5a1.5 1.5 0 0 1 1.5 1.5v1.5"/><rect x="3.5" y="7.5" width="17" height="12" rx="2.2"/><path d="M16 13.5h4.5v3H16a1.5 1.5 0 0 1 0-3z"/></svg></span><span class="nav-lb">Wallet</span></button>
+  <button type="button" class="app-nav-item" data-screen="profile"><span class="nav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 20c.6-3.6 3.4-5.6 7-5.6s6.4 2 7 5.6"/></svg></span><span class="nav-lb">Profile</span></button>
+  <button type="button" class="app-nav-item" data-screen="help"><span class="nav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1.1.9-1.1 1.7"/><circle cx="12" cy="16.6" r=".6" fill="currentColor"/></svg></span><span class="nav-lb">Help</span></button>
 </nav>
 
 <section id="passengerDashboard" class="web-dashboard" hidden aria-label="Passenger dashboard">
-<div id="passengerHomeScreen" class="app-screen" data-screen-panel="home">
-  <div class="dashboard-head"><div><p class="eyebrow">Passenger</p><h2>Where are you going?</h2><p class="muted small">Choose your pickup and destination on the map, then get a fare estimate.</p></div><button type="button" id="passengerRefresh" class="ghost">Refresh trip</button></div>
-  <div class="location-actions"><button type="button" id="useMyLocation" class="ghost">Use my current location</button><span id="locationMsg" class="muted small" aria-live="polite"></span></div>
-  <div class="map-pick-controls"><label><input type="radio" name="mapTarget" value="pickup" checked> Set pickup</label><label><input type="radio" name="mapTarget" value="dropoff"> Set destination</label></div>
-  <div id="rideMap" class="ride-map" role="application" aria-label="Map to select pickup and destination"></div>
-  <div class="grid location-fields">
-    <div><label class="f" for="pickupAddress">Pickup address / landmark</label><input id="pickupAddress" maxlength="300" placeholder="e.g. Wuse 2, Abuja"></div>
-    <div><label class="f" for="dropoffAddress">Final destination / landmark</label><input id="dropoffAddress" maxlength="300" placeholder="e.g. Jabi Lake Mall, Abuja"></div>
+<div id="passengerHomeScreen" class="app-screen pax" data-screen-panel="home">
+  <div class="pax-map-wrap">
+    <div id="rideMap" class="ride-map" role="application" aria-label="Map. Tap it to set the highlighted point."></div>
+    <button type="button" id="useMyLocation" class="pax-locate" aria-label="Use my current location" title="Use my current location"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    <p id="mapHint" class="pax-hint" aria-live="polite">Tap the map to set your pickup</p>
   </div>
-  <section class="route-stop-panel" aria-label="Additional route stops">
-    <div class="route-stop-heading"><div><strong>Additional stops</strong><p class="muted small">Add places you need to visit before your final destination.</p></div><span id="routeStopLimit" class="muted small">Loading stop limit…</span></div>
-    <div id="routeStops" class="route-stops"></div>
-    <button type="button" id="addRouteStop" class="ghost" disabled>+ Add a stop</button>
+  <section class="pax-panel" aria-label="Book a ride">
+    <div class="pax-grab" aria-hidden="true"></div>
+    <h2 class="pax-title">Where to?</h2>
+    <div class="pax-route">
+      <div class="pax-line" aria-hidden="true"></div>
+      <div class="pax-field pax-field-pickup"><span class="pax-dot pax-dot-pickup" aria-hidden="true"></span>
+        <div class="pax-input"><label class="sr-only" for="pickupAddress">Pickup</label><input id="pickupAddress" maxlength="300" placeholder="Pickup location" autocomplete="off"></div></div>
+      <div id="routeStops" class="route-stops"></div>
+      <div class="pax-field pax-field-dropoff"><span class="pax-dot pax-dot-dropoff" aria-hidden="true"></span>
+        <div class="pax-input"><label class="sr-only" for="dropoffAddress">Destination</label><input id="dropoffAddress" maxlength="300" placeholder="Where to?" autocomplete="off"></div></div>
+    </div>
+    <div class="pax-stop-row"><button type="button" id="addRouteStop" class="pax-link" disabled>+ Add a stop</button><span id="routeStopLimit" class="muted small"></span></div>
+    <input type="radio" name="mapTarget" value="pickup" class="sr-only" id="mapTargetPickup" checked aria-label="Set pickup on map">
+    <input type="radio" name="mapTarget" value="dropoff" class="sr-only" id="mapTargetDropoff" aria-label="Set destination on map">
+    <span id="locationMsg" class="sr-only" aria-live="polite"></span>
+    <p class="sr-only" id="selectedCoords"></p>
+    <button type="button" id="getEstimate" class="primary pax-cta" hidden>See ride options</button>
+    <div id="paxSummary" class="pax-summary" hidden></div>
+    <div id="fareOptions" class="pax-rides" aria-live="polite"></div>
+    <div id="requestRideWrap" class="pax-pay" hidden>
+      <div class="pax-pay-label">Pay with</div>
+      <div id="payChips" class="pax-chips" role="radiogroup" aria-label="Payment method"></div>
+      <select id="ridePayment" class="sr-only" tabindex="-1" aria-hidden="true"></select>
+      <button type="button" id="requestRide" class="primary pax-cta">Request ride</button>
+    </div>
+    <p id="passengerMsg" class="msg" aria-live="polite"></p>
   </section>
-  <p class="muted small" id="selectedCoords">Tap the map to set pickup, stops and destination.</p>
-  <p><button type="button" id="getEstimate" class="primary">Get fare estimate</button></p>
-  <div id="fareOptions" class="ride-options" aria-live="polite"></div>
-  <div id="requestRideWrap" hidden>
-    <label class="f" for="ridePayment">Payment method</label><select id="ridePayment"></select>
-    <p><button type="button" id="requestRide" class="primary">Request this ride</button></p>
-  </div>
-  <p id="passengerMsg" class="msg" aria-live="polite"></p>
 </div>
 <div id="passengerTripsScreen" class="app-screen" data-screen-panel="trips" hidden>
+  <p><button type="button" id="passengerRefresh" class="ghost">Refresh</button></p>
   <section id="currentRide" class="current-ride" hidden><h3>Your current trip</h3><div id="currentRideDetails"></div><p><button type="button" id="cancelRide" class="ghost">Cancel ride</button></p></section>
   <section><h3>Recent trips</h3><div id="rideHistory" class="history-list"><p class="muted small">Your recent trips will appear here.</p></div></section>
 </div>

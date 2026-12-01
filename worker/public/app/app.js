@@ -302,6 +302,7 @@
               : "Driver mode is not available for this account right now.";
     }
 
+    $("modeRow").hidden = !isDriver(user); // passenger-only accounts have nothing to switch to
     var riderBtn = $("modeRider");
     var driverBtn = $("modeDriver");
     riderBtn.setAttribute("aria-pressed", user.active_mode === "driver" ? "false" : "true");
@@ -1113,7 +1114,7 @@
       if (onChoose) onChoose(label);
       var key = typeof target === "function" ? target() : target;
       setPoint(key, { lat: Number(hit.lat), lng: Number(hit.lng) });
-      if (rideMap) setMapView({ lat: Number(hit.lat), lng: Number(hit.lng) }, 16);
+      if (rideMap && !(pickupPoint && dropoffPoint)) setMapView({ lat: Number(hit.lat), lng: Number(hit.lng) }, 16);
     }
     input.addEventListener("input", function () {
       var q = input.value.trim(), key = typeof target === "function" ? target() : target;
@@ -1146,7 +1147,7 @@
           if (serial !== requestNo) return;
           list.innerHTML = ""; var err = document.createElement("div"); err.className = "address-suggestion-empty"; err.textContent = "Address search is temporarily unavailable. You can still choose the location on the map."; list.appendChild(err); list.hidden = false;
         });
-      }, 900);
+      }, 350);
     });
     input.addEventListener("keydown", function (event) {
       if (event.key === "Escape") close();
@@ -1158,43 +1159,41 @@
     lastQuote = null; selectedRideType = null;
     $("fareOptions").innerHTML = "";
     $("requestRideWrap").hidden = true;
+    $("paxSummary").hidden = true;
+    scheduleEstimate();
   }
   function renderRouteStops() {
     var box = $("routeStops");
     if (!box) return;
     box.innerHTML = "";
     routeStops.forEach(function (stop, index) {
-      var row = document.createElement("div"); row.className = "route-stop-row";
-      var fieldWrap = document.createElement("div");
-      var label = document.createElement("label"); label.className = "f"; label.textContent = "Stop " + (index + 1);
-      var input = document.createElement("input"); input.type = "text"; input.maxLength = 300;
-      input.placeholder = "Enter a landmark or address"; input.value = stop.address || "";
+      var row = document.createElement("div"); row.className = "pax-field pax-field-stop";
+      var dot = document.createElement("span"); dot.className = "pax-dot pax-dot-stop"; dot.setAttribute("aria-hidden", "true");
+      var fieldWrap = document.createElement("div"); fieldWrap.className = "pax-input";
+      var input = document.createElement("input"); input.type = "text"; input.maxLength = 300; input.autocomplete = "off";
+      input.placeholder = "Stop " + (index + 1); input.value = stop.address || "";
       input.setAttribute("aria-label", "Stop " + (index + 1) + " address");
       input.addEventListener("input", function () { stop.address = input.value; invalidateRideQuote(); });
+      var radio = document.createElement("input"); radio.type = "radio"; radio.name = "mapTarget"; radio.value = "stop:" + index; radio.className = "sr-only";
+      radio.setAttribute("aria-label", "Set stop " + (index + 1) + " on map");
+      input.addEventListener("focus", function () { radio.checked = true; updateMapHint(); input.select(); });
+      fieldWrap.append(input); // must be in the page before the autocomplete wraps it
       attachAddressAutocomplete(input, function () { return "stop:" + index; }, function (label) { stop.address = label; });
-      fieldWrap.append(label, input);
-      var mapLabel = document.createElement("label"); mapLabel.className = "route-stop-map";
-      var radio = document.createElement("input"); radio.type = "radio"; radio.name = "mapTarget"; radio.value = "stop:" + index;
-      mapLabel.append(radio, document.createTextNode("Set on map"));
-      var remove = document.createElement("button"); remove.type = "button"; remove.className = "route-stop-remove";
-      remove.textContent = "Remove"; remove.setAttribute("aria-label", "Remove stop " + (index + 1));
+      var remove = document.createElement("button"); remove.type = "button"; remove.className = "pax-remove";
+      remove.textContent = "\u2715"; remove.setAttribute("aria-label", "Remove stop " + (index + 1));
       remove.addEventListener("click", function () {
         if (stop.marker) removeMapMarker(stop.marker);
         routeStops.splice(index, 1);
         renderRouteStops(); updateSelectedCoords(); invalidateRideQuote();
       });
-      row.append(fieldWrap, mapLabel, remove);
-      if (stop.point) {
-        var selected = document.createElement("p"); selected.className = "muted small";
-        selected.textContent = "Map point: " + pointLabel(stop.point);
-        fieldWrap.appendChild(selected);
-      }
+      row.append(dot, fieldWrap, radio, remove);
       box.appendChild(row);
     });
     $("addRouteStop").disabled = maxRouteStops < 1 || routeStops.length >= maxRouteStops;
     $("routeStopLimit").textContent = maxRouteStops > 0
-      ? routeStops.length + " of " + maxRouteStops + " additional stops"
-      : "Additional stops are disabled by DROP Admin";
+      ? routeStops.length + " of " + maxRouteStops
+      : "";
+    $("addRouteStop").hidden = maxRouteStops < 1;
   }
   function updateSelectedCoords() {
     var stopText = routeStops.map(function (s, i) { return "Stop " + (i + 1) + ": " + pointLabel(s.point); }).join(" · ");
@@ -1272,7 +1271,44 @@
       renderRouteStops();
     }
     updateSelectedCoords();
+    fitRoute();
     invalidateRideQuote();
+  }
+  function fitRoute() {
+    // Show the whole trip as soon as there are two points.
+    var pts = [pickupPoint].concat(routeStops.map(function (st) { return st.point; })).concat([dropoffPoint]).filter(Boolean);
+    if (!rideMap || pts.length < 2) return;
+    try {
+      if (mapProvider === "mapbox" && window.mapboxgl) {
+        var b = new mapboxgl.LngLatBounds();
+        pts.forEach(function (q) { b.extend([q.lng, q.lat]); });
+        rideMap.fitBounds(b, { padding: 70, maxZoom: 16, duration: 600 });
+      } else if (window.L && rideMap.fitBounds) {
+        rideMap.fitBounds(L.latLngBounds(pts.map(function (q) { return [q.lat, q.lng]; })), { padding: [50, 50], maxZoom: 16 });
+      }
+    } catch (_) {}
+  }
+  var PIN_LABEL = "Pinned on map";
+  function mapPick(which, latlng) {
+    var stop = String(which).indexOf("stop:") === 0 ? routeStops[Number(String(which).split(":")[1])] : null;
+    if (stop && !stop.address) stop.address = PIN_LABEL;
+    setPoint(which, latlng);
+    // A tap has no street name; show a clear label so the field is never empty (typing replaces it).
+    var input = which === "pickup" ? $("pickupAddress") : which === "dropoff" ? $("dropoffAddress") : null;
+    if (input && !input.dataset.selectedAddress) { input.value = PIN_LABEL; }
+    if (which === "pickup" && !dropoffPoint) selectMapTarget("dropoff");
+    updateMapHint();
+  }
+  function selectMapTarget(which) {
+    var radio = document.querySelector('input[name="mapTarget"][value="' + which + '"]');
+    if (radio) radio.checked = true;
+  }
+  function updateMapHint() {
+    var t = document.querySelector('input[name="mapTarget"]:checked');
+    var v = t ? t.value : "pickup";
+    var label = v === "pickup" ? "your pickup" : v === "dropoff" ? "your destination" : "Stop " + (Number(v.split(":")[1]) + 1);
+    $("mapHint").textContent = "Tap the map to set " + label;
+    $("mapHint").hidden = !!(pickupPoint && dropoffPoint && v.indexOf("stop:") < 0 && document.activeElement && document.activeElement.tagName !== "INPUT");
   }
   function setMapView(point, zoom) {
     if (!rideMap) return;
@@ -1296,17 +1332,31 @@
         mapboxgl.accessToken = mapConfig.mapbox_public_token;
         rideMap = new mapboxgl.Map({ container: "rideMap", style: mapConfig.mapbox_style_uri, center: [-7.4951, 9.0579], zoom: 12, attributionControl: true });
         rideMap.addControl(new mapboxgl.NavigationControl(), "top-right");
-        rideMap.on("click", function (e) { var target = document.querySelector('input[name="mapTarget"]:checked'); setPoint(target ? target.value : "pickup", { lat: e.lngLat.lat, lng: e.lngLat.lng }); });
+        rideMap.on("click", function (e) { var target = document.querySelector('input[name="mapTarget"]:checked'); mapPick(target ? target.value : "pickup", { lat: e.lngLat.lat, lng: e.lngLat.lng }); });
       } else if (mapProvider === "osm" || mapProvider === "auto") {
         if (!window.L) throw new Error("The OpenStreetMap web map library could not be loaded.");
         rideMap = L.map("rideMap").setView([9.0579, 7.4951], 12);
         L.tileLayer(mapConfig.osm_tile_url || "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: mapConfig.attribution || "© OpenStreetMap contributors" }).addTo(rideMap);
-        rideMap.on("click", function (e) { var target = document.querySelector('input[name="mapTarget"]:checked'); setPoint(target ? target.value : "pickup", e.latlng); });
+        rideMap.on("click", function (e) { var target = document.querySelector('input[name="mapTarget"]:checked'); mapPick(target ? target.value : "pickup", e.latlng); });
       } else throw new Error("The backend-selected map provider (" + mapProvider + ") is not configured for browser rendering. Configure its public web key before using it on web.");
       watchPassengerLocation();
+      autoLocatePickup();
       setTimeout(function () { if (rideMap && rideMap.resize) rideMap.resize(); else if (rideMap && rideMap.invalidateSize) rideMap.invalidateSize(); }, 150);
     }).catch(function (err) { setPassengerMessage(err.message || "Could not load the map configuration.", "err"); });
   }
+  function autoLocatePickup() {
+    if (pickupPoint || !navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      if (pickupPoint) return;
+      var ll = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      setPoint("pickup", ll);
+      $("pickupAddress").value = "My current location";
+      selectMapTarget("dropoff"); updateMapHint(); $("dropoffAddress").focus({ preventScroll: true });
+      if (rideMap) setMapView(ll, 15);
+    }, function () {}, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+  }
+  $("pickupAddress").addEventListener("focus", function () { selectMapTarget("pickup"); updateMapHint(); this.select(); });
+  $("dropoffAddress").addEventListener("focus", function () { selectMapTarget("dropoff"); updateMapHint(); this.select(); });
   attachAddressAutocomplete($("pickupAddress"), "pickup");
   attachAddressAutocomplete($("dropoffAddress"), "dropoff");
   var activeAppScreen = "home";
@@ -1538,47 +1588,84 @@
     navigator.geolocation.getCurrentPosition(function (pos) {
       var ll = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       setPoint("pickup", ll);
+      $("pickupAddress").value = "My current location"; $("pickupAddress").dataset.selectedAddress = "";
       if (rideMap) setMapView(ll, 15);
+      if (!dropoffPoint) { selectMapTarget("dropoff"); updateMapHint(); }
       msg.textContent = "Pickup set to your current location.";
     }, function () { msg.textContent = "Location permission was denied or unavailable. Tap the map to choose pickup."; }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
   });
-  $("getEstimate").addEventListener("click", function () {
-    if (!pickupPoint || !dropoffPoint) { setPassengerMessage("Choose both pickup and destination on the map first.", "err"); return; }
+  var estimateTimer = null, estimateSerial = 0;
+  function scheduleEstimate() {
+    if (estimateTimer) clearTimeout(estimateTimer);
+    estimateTimer = null;
+    var stopsReady = routeStops.every(function (st) { return !!st.point; });
+    var ready = !!(pickupPoint && dropoffPoint && stopsReady);
+    $("getEstimate").hidden = true;
+    if (!ready) return;
+    estimateTimer = setTimeout(runEstimate, 500);
+  }
+  function selectRideType(type, card) {
+    selectedRideType = type;
+    Array.prototype.forEach.call($("fareOptions").children, function (el) { el.classList.remove("selected"); el.setAttribute("aria-checked", "false"); });
+    card.classList.add("selected"); card.setAttribute("aria-checked", "true");
+    var payment = $("ridePayment"), chips = $("payChips"); payment.innerHTML = ""; chips.innerHTML = "";
+    var methods = (type.payment_methods || []).filter(function (m) { return ["cash", "wallet"].includes(m); });
+    methods.forEach(function (m, i) {
+      var op = document.createElement("option"); op.value = m; op.textContent = m; payment.appendChild(op);
+      var chip = document.createElement("button"); chip.type = "button"; chip.className = "pax-chip"; chip.setAttribute("role", "radio");
+      chip.textContent = m === "wallet" ? "DROP wallet" : m.charAt(0).toUpperCase() + m.slice(1);
+      chip.addEventListener("click", function () {
+        payment.value = m;
+        Array.prototype.forEach.call(chips.children, function (c) { c.setAttribute("aria-checked", c === chip ? "true" : "false"); c.classList.toggle("on", c === chip); });
+      });
+      chips.appendChild(chip);
+      if (i === 0) chip.click();
+    });
+    $("requestRide").textContent = "Request " + type.name + " \u00B7 " + money(type.fare, lastQuote.currency);
+    $("requestRideWrap").hidden = !methods.length;
+    if (!methods.length) setPassengerMessage("This ride type has no payment method available on web.", "err");
+    else { setPassengerMessage(""); $("requestRideWrap").scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+  }
+  function runEstimate() {
+    if (!pickupPoint || !dropoffPoint) { setPassengerMessage("Choose both pickup and destination first.", "err"); return; }
     var stops = routeStopPayload(); if (stops === null) return;
-    var btn = $("getEstimate"); btn.disabled = true; setPassengerMessage("Calculating fares for the complete route…");
+    var serial = ++estimateSerial, box = $("fareOptions");
+    box.innerHTML = ""; $("requestRideWrap").hidden = true; $("paxSummary").hidden = true;
+    var loading = document.createElement("div"); loading.className = "pax-loading"; loading.textContent = "Finding ride options\u2026"; box.appendChild(loading);
+    setPassengerMessage("");
     api("/ride/estimate", { method: "POST", body: JSON.stringify({
       pickup: Object.assign({}, pickupPoint, { address: $("pickupAddress").value.trim() }),
       dropoff: Object.assign({}, dropoffPoint, { address: $("dropoffAddress").value.trim() }),
       stops: stops
     }) }).then(function (r) {
+      if (serial !== estimateSerial) return;
       if (r.status !== 200 || !r.body || r.body.status !== true) throw new Error(r.body && r.body.message || "Could not estimate this trip.");
-      lastQuote = r.body; selectedRideType = null;
-      var box = $("fareOptions"); box.innerHTML = "";
+      lastQuote = r.body; selectedRideType = null; box.innerHTML = "";
       (r.body.ride_types || []).forEach(function (type) {
-        var card = document.createElement("button"); card.type = "button"; card.className = "ride-option";
-        card.innerHTML = "";
-        var name = document.createElement("strong"); name.textContent = type.name + (type.badge ? " · " + type.badge : "");
-        var info = document.createElement("span"); info.textContent = money(type.fare, r.body.currency) + " · " + type.capacity + " seats";
-        var nearby = document.createElement("small"); nearby.textContent = type.drivers_nearby + " nearby drivers";
-        card.append(name, info, nearby);
-        card.addEventListener("click", function () {
-          selectedRideType = type;
-          Array.prototype.forEach.call(box.children, function (el) { el.classList.remove("selected"); });
-          card.classList.add("selected");
-          var payment = $("ridePayment"); payment.innerHTML = "";
-          (type.payment_methods || []).filter(function (m) { return ["cash", "wallet"].includes(m); }).forEach(function (m) {
-            var op = document.createElement("option"); op.value = m; op.textContent = m.replace(/_/g, " "); payment.appendChild(op);
-          });
-          $("requestRideWrap").hidden = !payment.options.length;
-        });
+        var card = document.createElement("button"); card.type = "button"; card.className = "pax-ride"; card.setAttribute("role", "radio"); card.setAttribute("aria-checked", "false");
+        var icon = document.createElement("span"); icon.className = "pax-ride-icon";
+        if (type.icon_url) { var img = document.createElement("img"); img.src = type.icon_url; img.alt = ""; img.loading = "lazy"; icon.appendChild(img); } else icon.textContent = "\uD83D\uDE97";
+        var body = document.createElement("span"); body.className = "pax-ride-body";
+        var name = document.createElement("strong"); name.textContent = type.name + (type.badge ? " \u00B7 " + type.badge : "");
+        var sub = document.createElement("small");
+        var eta = type.pickup_eta_minutes != null ? type.pickup_eta_minutes + " min away" : (type.drivers_nearby ? type.drivers_nearby + " nearby" : "No drivers nearby yet");
+        sub.textContent = eta + " \u00B7 " + type.capacity + " seats";
+        body.append(name, sub);
+        var price = document.createElement("span"); price.className = "pax-ride-price"; price.textContent = money(type.fare, r.body.currency);
+        card.append(icon, body, price);
+        card.addEventListener("click", function () { selectRideType(type, card); });
         box.appendChild(card);
       });
       if (!box.children.length) throw new Error("No ride types are available for this trip right now.");
-      var routeDistance = Number(r.body.distance || 0).toFixed(1) + " " + (r.body.distance_unit || "km");
-      setPassengerMessage("Fare estimate ready · " + routeDistance + " · " + Number(r.body.duration_minutes || 0) + " min for the complete route. Select a ride type to continue.", "ok");
-    }).catch(function (e) { setPassengerMessage(e.message, "err"); })
-      .finally(function () { btn.disabled = false; });
-  });
+      var sum = $("paxSummary");
+      sum.textContent = Number(r.body.distance || 0).toFixed(1) + " " + (r.body.distance_unit || "km") + " \u00B7 about " + Number(r.body.duration_minutes || 0) + " min";
+      sum.hidden = false;
+    }).catch(function (e) {
+      if (serial !== estimateSerial) return;
+      box.innerHTML = ""; setPassengerMessage(e.message, "err"); $("getEstimate").hidden = false;
+    });
+  }
+  $("getEstimate").addEventListener("click", runEstimate);
   $("requestRide").addEventListener("click", function () {
     if (!selectedRideType || !lastQuote) return;
     var stops = routeStopPayload(); if (stops === null) return;
@@ -1591,7 +1678,7 @@
     }) }).then(function (r) {
       if (r.status !== 201 && !(r.status === 200 && r.body && r.body.status)) throw new Error(r.body && r.body.message || "Ride request failed.");
       setPassengerMessage("Ride requested. We are finding a driver.", "ok");
-      $("requestRideWrap").hidden = true; loadCurrentRide();
+      $("requestRideWrap").hidden = true; $("fareOptions").innerHTML = ""; $("paxSummary").hidden = true; loadCurrentRide();
     }).catch(function (e) { setPassengerMessage(e.message, "err"); })
       .finally(function () { btn.disabled = false; });
   });

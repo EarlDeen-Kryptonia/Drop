@@ -218,3 +218,100 @@ body { min-height:100dvh; background:#f4f5f6; }
 .address-suggestion strong { font-size:.93rem; font-weight:650; }
 .address-suggestion small { color:var(--ink-mute); font-size:.8rem; line-height:1.35; }
 .address-suggestion-empty { padding:.8rem; color:var(--ink-mute); font-size:.875rem; }
+
+
+/* ===== Passenger booking: the same flow as the mobile app. Map plus a booking panel.
+   Phone: map on top, the panel slides over it like a bottom sheet. Desktop: panel on the left, big map on the right. ===== */
+.sr-only { position:absolute !important; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+.pax { display:block; min-height:0; }
+.pax-map-wrap { position:relative; }
+#passengerHomeScreen.pax .ride-map { height:100%; min-height:0; border:0; border-radius:14px; }
+.pax-map-wrap { height:36dvh; min-height:240px; position:sticky; top:4.25rem; z-index:1; }
+.pax-locate { position:absolute; right:.75rem; bottom:2.25rem; z-index:5; width:2.75rem; height:2.75rem; display:grid; place-items:center; border:0; border-radius:50%; background:#fff; color:var(--ink); box-shadow:0 2px 10px rgba(0,0,0,.25); cursor:pointer; padding:0; }
+.pax-locate:hover { color:var(--drop-red); }
+.pax-hint { position:absolute; left:50%; bottom:.75rem; transform:translateX(-50%); z-index:5; max-width:calc(100% - 1.5rem); background:rgba(21,21,21,.82); color:#fff; font-size:.8125rem; font-weight:600; padding:.35rem .8rem; border-radius:999px; pointer-events:none; white-space:nowrap; }
+.pax-panel { position:relative; z-index:6; background:#fff; margin-top:-1.1rem; border-radius:20px 20px 0 0; padding:.6rem 1rem 1.25rem; box-shadow:0 -6px 20px rgba(0,0,0,.08); }
+.pax-grab { width:2.5rem; height:.3rem; border-radius:999px; background:var(--line); margin:0 auto .6rem; }
+.pax-title { font-family:var(--font-display); color:var(--ink); font-size:1.4rem; margin:0 0 .75rem; }
+.pax-route { position:relative; display:flex; flex-direction:column; gap:.5rem; }
+.pax-line { position:absolute; left:.95rem; top:1.6rem; bottom:1.6rem; width:2px; background:var(--line); z-index:0; }
+.pax-field { position:relative; z-index:1; display:flex; align-items:center; gap:.65rem; background:var(--warm); border:1px solid transparent; border-radius:12px; padding:0 .5rem 0 .55rem; }
+.pax-field:focus-within { background:#fff; border-color:var(--ink); }
+.pax-input { flex:1; min-width:0; }
+.pax-field input[type="text"], .pax-field input:not([type]) { border:0; background:transparent; padding:.8rem .25rem; font-size:1rem; font-weight:500; width:100%; }
+.pax-field input:focus { outline:none; }
+.pax-dot { flex:none; width:.9rem; height:.9rem; border-radius:50%; border:3px solid #fff; box-shadow:0 0 0 1px var(--line); }
+.pax-dot-pickup { background:#16a36a; }
+.pax-dot-dropoff { background:var(--drop-red); border-radius:3px; }
+.pax-dot-stop { background:#e28a16; }
+.pax-remove { flex:none; border:0; background:transparent; color:var(--ink-mute); font-size:1rem; padding:.5rem; cursor:pointer; border-radius:8px; }
+.pax-remove:hover { color:var(--err); background:var(--warm); }
+.pax .route-stops { display:flex; flex-direction:column; gap:.5rem; }
+.pax-stop-row { display:flex; align-items:center; justify-content:space-between; margin:.35rem 0 .25rem; min-height:1.5rem; }
+.pax-link { border:0; background:transparent; padding:.25rem 0; color:var(--drop-red-deep); font:700 .9375rem var(--font-body); cursor:pointer; }
+.pax-link:disabled { color:var(--ink-mute); cursor:default; }
+.pax-link[hidden] { display:none; }
+.pax-cta { margin-top:.75rem; }
+.pax-summary { margin:.5rem 0 .25rem; color:var(--ink-mute); font-size:.875rem; font-weight:600; }
+.pax-rides { display:flex; flex-direction:column; gap:.5rem; margin-top:.5rem; }
+.pax-ride { display:flex; align-items:center; gap:.85rem; width:100%; text-align:left; background:#fff; border:1px solid var(--line); border-radius:14px; padding:.7rem .85rem; cursor:pointer; color:var(--ink); font:inherit; }
+.pax-ride:hover { border-color:var(--ink-mute); }
+.pax-ride.selected { border-color:var(--drop-red); box-shadow:inset 0 0 0 1px var(--drop-red); background:#fff8f6; }
+.pax-ride-icon { flex:none; width:3.2rem; height:2.4rem; display:grid; place-items:center; font-size:1.6rem; }
+.pax-ride-icon img { max-width:100%; max-height:100%; object-fit:contain; }
+.pax-ride-body { flex:1; min-width:0; display:flex; flex-direction:column; }
+.pax-ride-body strong { font-size:1rem; font-weight:700; }
+.pax-ride-body small { color:var(--ink-mute); font-size:.8125rem; }
+.pax-ride-price { flex:none; font:800 1.0625rem var(--font-display); color:var(--ink); }
+.pax-loading { padding:1rem .25rem; color:var(--ink-mute); font-weight:600; display:flex; align-items:center; gap:.6rem; }
+.pax-loading::before { content:""; width:1rem; height:1rem; border-radius:50%; border:2px solid var(--line); border-top-color:var(--drop-red); animation:pax-spin .8s linear infinite; }
+@keyframes pax-spin { to { transform:rotate(360deg); } }
+.pax-pay { position:sticky; bottom:0; background:#fff; padding:.75rem 0 .25rem; margin-top:.5rem; border-top:1px solid var(--line); }
+.pax-pay-label { font-size:.8125rem; font-weight:700; color:var(--ink-mute); text-transform:uppercase; letter-spacing:.06em; margin-bottom:.4rem; }
+.pax-chips { display:flex; flex-wrap:wrap; gap:.5rem; }
+.pax-chip { border:1px solid var(--line); background:#fff; color:var(--ink-soft); border-radius:999px; padding:.45rem .95rem; font:600 .9375rem var(--font-body); cursor:pointer; }
+.pax-chip.on { border-color:var(--ink); background:var(--ink); color:#fff; }
+.pax-pay .primary { margin-top:.75rem; }
+@media (prefers-reduced-motion: reduce) { .pax-loading::before { animation:none; } .app-screen { animation:none; } }
+
+/* Desktop: panel left, map right, both fill the screen height. */
+@media (min-width: 960px) {
+  #passengerHomeScreen.pax { display:grid; grid-template-columns:minmax(22rem,26.5rem) 1fr; gap:1rem; height:calc(100dvh - 15.5rem); min-height:30rem; }
+  .pax-map-wrap { order:2; height:100%; position:relative; top:auto; }
+  #passengerHomeScreen.pax .ride-map { border:1px solid var(--line); }
+  .pax-panel { order:1; margin-top:0; border-radius:16px; border:1px solid var(--line); box-shadow:none; overflow-y:auto; padding:1rem 1.1rem 1rem; }
+  .pax-grab { display:none; }
+}
+@media (max-width: 640px) {
+  .pax-panel { padding-bottom:6.5rem; }
+  #passengerHomeScreen.pax .ride-map { border-radius:0; }
+  .pax-pay { bottom:4.4rem; }
+}
+
+.mode-row[hidden] { display:none; }
+
+
+/* ===== Navigation bar: line icons, a soft pill behind the active icon (phone), a segmented control (desktop). ===== */
+#appNavigation.app-navigation { background:#fff; }
+#appNavigation .app-nav-item { position:relative; color:var(--ink-mute); background:transparent; box-shadow:none; transition:color .15s ease; -webkit-tap-highlight-color:transparent; }
+#appNavigation .app-nav-item:hover { color:var(--ink); }
+#appNavigation .nav-ic { display:grid; place-items:center; line-height:0; transition:background .18s ease, transform .18s ease; }
+#appNavigation .nav-ic svg { display:block; }
+#appNavigation .nav-lb { font-weight:600; letter-spacing:.005em; }
+#appNavigation .app-nav-item.active { color:var(--drop-red-deep); background:transparent; box-shadow:none; }
+#appNavigation .app-nav-item.active .nav-lb { font-weight:800; }
+#appNavigation .app-nav-item.active .nav-ic svg { stroke-width:2.2; }
+#appNavigation .app-nav-item.active svg path:first-child, #appNavigation .app-nav-item.active svg rect { fill:rgba(221,51,21,.12); }
+#appNavigation .app-nav-item:active .nav-ic { transform:scale(.92); }
+@media (min-width: 641px) {
+  #appNavigation.app-navigation { display:inline-flex; gap:.25rem; padding:.3rem; border-radius:999px; background:var(--warm); border:1px solid var(--line); margin:.25rem auto 1.25rem; position:relative; left:50%; transform:translateX(-50%); }
+  #appNavigation .app-nav-item { flex-direction:row; gap:.5rem; min-width:0; padding:.55rem 1.1rem; border-radius:999px; font-size:.95rem; }
+  #appNavigation .app-nav-item.active { color:#fff; background:var(--drop-red); box-shadow:0 2px 8px rgba(221,51,21,.28); }
+  #appNavigation .app-nav-item.active svg path:first-child, #appNavigation .app-nav-item.active svg rect { fill:rgba(255,255,255,.18); }
+}
+@media (max-width: 640px) {
+  #appNavigation.app-navigation { padding:.35rem .5rem calc(.4rem + env(safe-area-inset-bottom)); border-radius:20px 20px 0 0; box-shadow:0 -4px 22px rgba(0,0,0,.09); gap:0; }
+  #appNavigation .app-nav-item { flex-direction:column; gap:.15rem; padding:.25rem 0 .2rem; font-size:.72rem; border-radius:12px; }
+  #appNavigation .nav-ic { width:3.6rem; height:2rem; border-radius:999px; }
+  #appNavigation .app-nav-item.active .nav-ic { background:rgba(221,51,21,.12); }
+}
