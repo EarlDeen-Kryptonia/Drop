@@ -1650,7 +1650,7 @@
   }
   function tripEnded(prev) {
     clearTripMarkers(); if (driverMarker) { removeMapMarker(driverMarker); driverMarker = null; } tripFitKey = "";
-    resetBooking(); loadHistory();
+    resetBooking(); loadHistory(); loadScheduled();
     api("/ride/history").then(function (r) {
       var rows = r.body && r.body.data || [], t = rows.filter(function (x) { return Number(x.id) === Number(prev.id); })[0];
       if (!t) return;
@@ -1959,6 +1959,72 @@
       }).catch(function (e) { clear(body); body.append(el("p", "msg err", e.message)); });
     });
   }
+  // ===== Schedule a ride (stage 5): When picker, upcoming rides list, cancel =====
+  var whenLater = false, schedSettings = null, scheduledCount = 0;
+  var pad2 = function (n) { return String(n).padStart(2, "0"); };
+  function localStr(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + "T" + pad2(d.getHours()) + ":" + pad2(d.getMinutes()); }
+  function scheduledIso() {
+    if (!whenLater) return null;
+    var v = $("whenInput").value; if (!v) return null;
+    var d = new Date(v); return isNaN(d.getTime()) ? null : d.toISOString();
+  }
+  function whenText(iso) { return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); }
+  function applySchedSettings(s) { schedSettings = s || null; $("whenRow").hidden = !(s && s.enabled) || !!activeTrip; if (whenLater && !(s && s.enabled)) setWhen(false); }
+  function setWhen(later) {
+    whenLater = !!later;
+    $("whenNow").classList.toggle("on", !later); $("whenNow").setAttribute("aria-checked", String(!later));
+    $("whenLater").classList.toggle("on", later); $("whenLater").setAttribute("aria-checked", String(later));
+    $("whenPickerWrap").hidden = !later;
+    var input = $("whenInput"), note = $("whenNote");
+    if (later) {
+      var s = schedSettings || { min_notice_minutes: 30, max_days_ahead: 7 }, now = Date.now();
+      input.min = localStr(new Date(now + (s.min_notice_minutes + 1) * 60000));
+      input.max = localStr(new Date(now + s.max_days_ahead * 86400000));
+      if (!input.value) { var d = new Date(now + Math.max(s.min_notice_minutes + 30, 60) * 60000); d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0); input.value = localStr(d); }
+      note.textContent = "Book at least " + s.min_notice_minutes + " min ahead, up to " + s.max_days_ahead + " day(s). Fare is priced for that time and paid at the end of the ride.";
+    } else { input.value = ""; note.textContent = ""; }
+    invalidateRideQuote();
+  }
+  function loadScheduled() {
+    return api("/ride/scheduled").then(function (r) {
+      if (r.status !== 200 || !r.body) return;
+      applySchedSettings(r.body.settings);
+      var rows = r.body.data || [], host = $("scheduledRides"), link = $("schedLink");
+      scheduledCount = rows.length; link.hidden = !rows.length || !!activeTrip; link.textContent = rows.length + (rows.length === 1 ? " scheduled ride" : " scheduled rides") + " · view";
+      clear(host); host.hidden = !rows.length; if (!rows.length) return;
+      host.append(el("h3", "", "Upcoming rides"));
+      rows.forEach(function (t) {
+        var item = el("article", "history-item sched-item"), head = el("div", "history-head");
+        head.append(el("strong", "", whenText(t.scheduled_at)), el("span", "history-badge " + (t.driver_claimed ? "history-completed" : ""), t.driver_claimed ? "Driver assigned" : "Looking for a driver"));
+        var row = el("div", "sched-row"); row.append(el("span", "history-fare", (t.service && t.service.name ? t.service.name + " · " : "") + money(t.fare, t.currency)));
+        var cancel = el("button", "ghost", "Cancel"); cancel.type = "button"; cancel.addEventListener("click", function () { confirmCancelScheduled(t); }); row.append(cancel);
+        item.append(head, el("p", "", (t.pickup && t.pickup.address || "Pickup") + " → " + (t.dropoff && t.dropoff.address || "Destination")), row);
+        host.append(item);
+      });
+    }).catch(function () {});
+  }
+  function confirmCancelScheduled(t) {
+    openTripSheet(function (h) {
+      h.append(sheetTitle("Cancel this scheduled ride?"));
+      h.append(el("p", "muted", whenText(t.scheduled_at) + ". It has not started, so there is no charge."));
+      var msg = el("p", "msg"); msg.setAttribute("aria-live", "polite");
+      var row = el("div", "sheet-actions");
+      var keep = el("button", "ghost", "Keep ride"); keep.type = "button"; keep.addEventListener("click", closeTripSheet);
+      var go = el("button", "primary", "Yes, cancel"); go.type = "button";
+      go.addEventListener("click", function () {
+        go.disabled = true;
+        api("/ride/scheduled/" + t.id + "/cancel", { method: "POST", body: "{}" }).then(function (r) {
+          if (r.status !== 200 || !r.body || r.body.status === false) throw new Error(r.body && r.body.message || "Could not cancel this ride.");
+          closeTripSheet(); setPassengerMessage("Scheduled ride cancelled.", "ok"); loadScheduled();
+        }).catch(function (e) { go.disabled = false; setMsg(msg, e.message, "err"); });
+      });
+      row.append(keep, go); h.append(msg, row);
+    });
+  }
+  $("whenNow").addEventListener("click", function () { if (whenLater) setWhen(false); });
+  $("whenLater").addEventListener("click", function () { if (!whenLater) setWhen(true); });
+  $("whenInput").addEventListener("change", function () { invalidateRideQuote(); });
+  $("schedLink").addEventListener("click", function () { activateAppScreen("trips"); });
   function loadHistory() {
     api("/ride/history").then(function (r) {
       if (r.status !== 200 || !r.body || r.body.status === false) return;
@@ -1985,7 +2051,7 @@
       });
     }).catch(function () {});
   }
-  function loadPassengerData() { loadCurrentRide(); loadHistory(); }
+  function loadPassengerData() { loadCurrentRide(); loadHistory(); loadScheduled(); }
   function loadCurrentRide() {
     api("/ride/current").then(function (r) {
       if (r.status !== 200) return;
@@ -2050,13 +2116,14 @@
       chips.appendChild(chip);
       if (i === 0) chip.click();
     });
-    $("requestRide").textContent = "Request " + type.name + " \u00B7 " + money(type.fare, lastQuote.currency);
+    $("requestRide").textContent = (whenLater ? "Schedule " : "Request ") + type.name + " \u00B7 " + money(type.fare, lastQuote.currency);
     $("requestRideWrap").hidden = !methods.length;
     if (!methods.length) setPassengerMessage("This ride type has no payment method available on web.", "err");
     else { setPassengerMessage(""); $("requestRideWrap").scrollIntoView({ block: "nearest", behavior: "smooth" }); }
   }
   function runEstimate() {
     if (!pickupPoint || !dropoffPoint) { setPassengerMessage("Choose both pickup and destination first.", "err"); return; }
+    if (whenLater && !scheduledIso()) { setPassengerMessage("Choose a pickup date and time.", "err"); return; }
     var stops = routeStopPayload(); if (stops === null) return;
     var serial = ++estimateSerial, box = $("fareOptions");
     box.innerHTML = ""; $("requestRideWrap").hidden = true; $("paxSummary").hidden = true;
@@ -2065,7 +2132,7 @@
     api("/ride/estimate", { method: "POST", body: JSON.stringify({
       pickup: Object.assign({}, pickupPoint, { address: $("pickupAddress").value.trim() }),
       dropoff: Object.assign({}, dropoffPoint, { address: $("dropoffAddress").value.trim() }),
-      stops: stops
+      stops: stops, scheduled_at: scheduledIso() || undefined
     }) }).then(function (r) {
       if (serial !== estimateSerial) return;
       if (r.status !== 200 || !r.body || r.body.status !== true) throw new Error(r.body && r.body.message || "Could not estimate this trip.");
@@ -2103,9 +2170,14 @@
       pickup: Object.assign({}, pickupPoint, { address: $("pickupAddress").value.trim() }),
       dropoff: Object.assign({}, dropoffPoint, { address: $("dropoffAddress").value.trim() }),
       stops: stops,
-      service_id: selectedRideType.id, payment_method: $("ridePayment").value, option_ids: []
+      service_id: selectedRideType.id, payment_method: $("ridePayment").value, option_ids: [], scheduled_at: scheduledIso() || undefined
     }) }).then(function (r) {
       if (r.status !== 201 && !(r.status === 200 && r.body && r.body.status)) throw new Error(r.body && r.body.message || "Ride request failed.");
+      if (r.body && r.body.data && r.body.data.status === "scheduled") {
+        var when = whenText(r.body.data.scheduled_at);
+        resetBooking(); setWhen(false); loadScheduled();
+        setPassengerMessage("Ride scheduled for " + when + ". We will line up a driver and remind you.", "ok"); return;
+      }
       setPassengerMessage("Ride requested. We are finding a driver.", "ok");
       $("requestRideWrap").hidden = true; $("fareOptions").innerHTML = ""; $("paxSummary").hidden = true; loadCurrentRide();
     }).catch(function (e) { setPassengerMessage(e.message, "err"); })

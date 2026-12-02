@@ -398,3 +398,15 @@ body.sheet-open { overflow:hidden; }
 .saved-info .muted { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .place-search-input { width:100%; margin:.4rem 0; }
 .place-search-list { display:flex; flex-direction:column; margin-bottom:.6rem; }
+
+/* ===== Schedule a ride (web app stage 5) ===== */
+.pax-when { margin:.2rem 0 .6rem; }
+.pax-when[hidden], .pax-when-pick[hidden], .sched-list[hidden], .linkish[hidden] { display:none; }
+.pax-when-seg { display:flex; gap:.5rem; }
+.pax-when-pick { display:block; margin-top:.5rem; }
+.pax-when-pick input { width:100%; }
+.pax-when .muted { margin:.4rem 0 0; }
+.linkish { background:none; border:0; padding:.3rem 0; color:var(--drop-red-deep); font:600 .875rem var(--font-body); text-decoration:underline; cursor:pointer; }
+.sched-list h3 { margin:0 0 .5rem; }
+.sched-item { display:flex; flex-direction:column; gap:.3rem; margin-bottom:.6rem; }
+.sched-row { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
