@@ -93,13 +93,13 @@ const placeBody = (b: Record<string, unknown>) => {
 
 const shape = (r: Record<string, unknown>) => ({ id: Number(r.id), kind: r.kind, label: r.label, address: r.address, lat: Number(r.lat), lng: Number(r.lng) });
 
-placeRoutes.get("/places/saved", withDb, requireAuth, async (c) => {
+placeRoutes.get("/places/saved", withDb, requireWebOrBearer, async (c) => {
   const rows = (await c.get("db").query("select id, kind, label, address, lat, lng from app.saved_places where user_id = $1 order by kind desc, id", [c.get("user").id])).rows;
   return c.json({ data: rows.map(shape) });
 });
 
 /** Set or replace Home or Work. */
-placeRoutes.put("/places/saved/:kind", withDb, requireAuth, async (c) => {
+placeRoutes.put("/places/saved/:kind", withDb, requireWebOrBearer, async (c) => {
   const kind = c.req.param("kind");
   if (kind !== "home" && kind !== "work") return c.json({ message: "Not found", status: 404 }, 404);
   const p = placeBody(await readBody(c));
@@ -113,7 +113,7 @@ placeRoutes.put("/places/saved/:kind", withDb, requireAuth, async (c) => {
 });
 
 /** Another place with a name of the passenger's choice. Up to 10. */
-placeRoutes.post("/places/saved", withDb, requireAuth, async (c) => {
+placeRoutes.post("/places/saved", withDb, requireWebOrBearer, async (c) => {
   const b = await readBody(c);
   const p = placeBody(b);
   const label = String(b.label ?? "").trim().slice(0, 40) || p?.address.split(",")[0] || "";
@@ -125,7 +125,7 @@ placeRoutes.post("/places/saved", withDb, requireAuth, async (c) => {
   return c.json({ data: shape(row) });
 });
 
-placeRoutes.delete("/places/saved/:id", withDb, requireAuth, async (c) => {
+placeRoutes.delete("/places/saved/:id", withDb, requireWebOrBearer, async (c) => {
   await c.get("db").query("delete from app.saved_places where id = $1 and user_id = $2", [c.req.param("id"), c.get("user").id]);
   return c.json({ message: "Removed." });
 });

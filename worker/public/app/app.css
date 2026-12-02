@@ -374,3 +374,27 @@ body.sheet-open { overflow:hidden; }
 .history-badge { font-size:.75rem; font-weight:700; text-transform:capitalize; padding:.1rem .55rem; border-radius:999px; background:var(--warm); color:var(--ink-mute); }
 .history-completed { background:#E5F3E8; color:var(--ok); }
 .history-cancelled, .history-expired { background:#FBE9E7; color:var(--err); }
+
+/* ===== Wallet and account (web app stage 4) ===== */
+.saved-chips { display:flex; gap:.5rem; overflow-x:auto; padding:.1rem 0 .5rem; }
+.saved-chips[hidden] { display:none; }
+.saved-chip { flex:none; border:1px solid var(--line); background:var(--warm); color:var(--ink); border-radius:999px; padding:.35rem .85rem; font:600 .875rem var(--font-body); cursor:pointer; }
+.wallet-card { background:var(--warm); border:1px solid var(--line); border-radius:16px; padding:1rem 1.1rem; margin-bottom:.5rem; }
+.wallet-card .wallet-balance { margin:.1rem 0 .8rem; }
+.wallet-txn { display:flex; justify-content:space-between; align-items:center; gap:1rem; }
+.wallet-txn-info { display:flex; flex-direction:column; min-width:0; }
+.wallet-amount { font-weight:700; white-space:nowrap; }
+.wallet-amount.credit { color:var(--ok); }
+.wallet-amount.debit { color:var(--ink); }
+.wallet-more { width:100%; margin-top:.6rem; }
+.addmoney-body { margin-bottom:1rem; }
+.addmoney-body .receipt-line { align-items:center; }
+.addmoney-copy { padding:.25rem .7rem; }
+.acct-section { margin-top:1.2rem; }
+.acct-input { width:100%; margin-bottom:.6rem; }
+.saved-list { display:flex; flex-direction:column; gap:.5rem; }
+.saved-row { display:flex; align-items:center; gap:.5rem; padding:.6rem 0; border-bottom:1px solid var(--line); }
+.saved-info { flex:1; min-width:0; display:flex; flex-direction:column; }
+.saved-info .muted { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.place-search-input { width:100%; margin:.4rem 0; }
+.place-search-list { display:flex; flex-direction:column; margin-bottom:.6rem; }
