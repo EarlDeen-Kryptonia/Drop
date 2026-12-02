@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { withDb } from "../db";
 import { requireAuth } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { readBody, validationFailed } from "../lib/legacy";
 
@@ -72,5 +73,5 @@ const rate = async (c: any) => {
     [rideId, me.id, ride.driver_id, rating, comment]);
   return c.json({ status: true, message: "Thanks for your feedback" });
 };
-accountRoutes.post("/ride/rating", withDb, requireAuth, rate);
-accountRoutes.post("/save-ride-rating", withDb, requireAuth, rate);
+accountRoutes.post("/ride/rating", withDb, requireWebOrBearer, rate);
+accountRoutes.post("/save-ride-rating", withDb, requireWebOrBearer, rate);

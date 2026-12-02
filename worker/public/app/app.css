@@ -358,3 +358,19 @@ body.sheet-open { overflow:hidden; }
 .history-item.is-link { cursor:pointer; }
 .history-item.is-link:hover { border-color:var(--ink-mute); }
 @media (max-width: 640px) { .pax-trip { padding-bottom:6.5rem; } }
+
+/* ===== Safety Center and history polish (web app stage 3) ===== */
+.pax-safety { position:absolute; top:.7rem; right:.7rem; z-index:500; width:2.75rem; height:2.75rem; padding:0; border-radius:50%; border:0; background:#fff; color:var(--drop-red); box-shadow:0 2px 8px rgba(0,0,0,.2); display:grid; place-items:center; cursor:pointer; }
+.safety-sos { width:100%; border:0; border-radius:12px; background:var(--drop-red-deep); color:#fff; font:700 1.1rem var(--font-display); padding:.95rem 1rem; cursor:pointer; margin:.3rem 0 .4rem; }
+.safety-sos:disabled { opacity:.6; }
+.safety-sos-go { margin:0; }
+.safety-h { font:700 1rem var(--font-display); color:var(--ink); margin:1.1rem 0 .4rem; }
+.safety-link { width:100%; margin:.4rem 0; }
+.safety-stop { width:100%; margin-top:.4rem; }
+.safety-list { margin:0 0 1rem; padding-left:1.2rem; }
+.safety-list li { margin:.25rem 0; }
+.trip-safety { width:100%; margin-top:.4rem; }
+.history-head { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
+.history-badge { font-size:.75rem; font-weight:700; text-transform:capitalize; padding:.1rem .55rem; border-radius:999px; background:var(--warm); color:var(--ink-mute); }
+.history-completed { background:#E5F3E8; color:var(--ok); }
+.history-cancelled, .history-expired { background:#FBE9E7; color:var(--err); }
