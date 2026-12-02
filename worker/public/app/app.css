@@ -315,3 +315,46 @@ body { min-height:100dvh; background:#f4f5f6; }
   #appNavigation .nav-ic { width:3.6rem; height:2rem; border-radius:999px; }
   #appNavigation .app-nav-item.active .nav-ic { background:rgba(221,51,21,.12); }
 }
+
+/* ===== Live trip panel, sheets, rating and receipt (web app stage 2) ===== */
+.pax-trip[hidden], #bookPanel[hidden] { display:none; }
+.trip-sub { margin:-.4rem 0 .9rem; color:var(--ink-mute); font-weight:600; }
+.trip-pulse { height:.35rem; border-radius:999px; background:linear-gradient(90deg,var(--line) 0 30%,var(--drop-red) 50%,var(--line) 70% 100%); background-size:300% 100%; animation:trip-slide 1.4s linear infinite; margin:0 0 1rem; }
+@keyframes trip-slide { from { background-position:100% 0; } to { background-position:-100% 0; } }
+@media (prefers-reduced-motion: reduce) { .trip-pulse { animation:none; background:var(--line); } }
+.trip-driver { display:flex; align-items:center; gap:.75rem; padding:.75rem; border:1px solid var(--line); border-radius:14px; margin-bottom:.9rem; }
+.trip-avatar { width:3rem; height:3rem; border-radius:50%; object-fit:cover; flex:none; background:var(--warm); }
+.trip-avatar-i { display:grid; place-items:center; font-weight:700; color:var(--ink); }
+.trip-driver-info { display:flex; flex-direction:column; min-width:0; flex:1; }
+.trip-driver-info strong { color:var(--ink); }
+.trip-plate { font:700 .95rem var(--font-display); letter-spacing:.06em; color:var(--ink); border:2px solid var(--ink); border-radius:6px; padding:.15rem .5rem; background:#fff; }
+.trip-code { text-align:center; background:var(--warm); border-radius:14px; padding:.8rem; margin-bottom:.9rem; }
+.trip-code-label { margin:0 0 .4rem; font-weight:600; color:var(--ink-mute); }
+.trip-code-digits { display:flex; gap:.5rem; justify-content:center; margin-bottom:.4rem; }
+.trip-code-digits span { width:2.8rem; height:3.4rem; display:grid; place-items:center; font:700 1.9rem var(--font-display); color:var(--ink); background:#fff; border:1px solid var(--line); border-radius:10px; }
+.trip-code-ok { margin:0; font-weight:700; color:var(--ok); }
+.trip-route { display:flex; flex-direction:column; gap:.55rem; margin:.2rem 0 .9rem; }
+.trip-stop { display:flex; align-items:center; gap:.6rem; min-width:0; }
+.trip-stop-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); }
+.trip-stop-state { font-size:.8rem; color:var(--ink-mute); text-transform:capitalize; }
+.trip-stop-stop .pax-dot { background:var(--ink-mute); }
+.trip-fare { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:.7rem 0; border-top:1px solid var(--line); text-transform:capitalize; }
+.trip-fare strong { color:var(--ink); font-size:1.1rem; }
+.trip-cancel { width:100%; margin-top:.4rem; }
+.pax-sheet { position:fixed; inset:0; z-index:1300; background:rgba(21,21,21,.5); display:flex; align-items:flex-end; justify-content:center; }
+.pax-sheet[hidden] { display:none; }
+.pax-sheet-card { background:#fff; width:100%; max-width:30rem; border-radius:20px 20px 0 0; padding:1.1rem 1.1rem 1.4rem; max-height:88dvh; overflow-y:auto; }
+@media (min-width: 640px) { .pax-sheet { align-items:center; } .pax-sheet-card { border-radius:20px; } }
+body.sheet-open { overflow:hidden; }
+.sheet-actions { display:flex; gap:.6rem; margin-top:1rem; }
+.sheet-actions button { flex:1; }
+.rate-stars { display:flex; justify-content:center; gap:.3rem; margin:.6rem 0; }
+.rate-star { background:none; border:0; font-size:2.4rem; line-height:1; color:var(--line); cursor:pointer; padding:.1rem .25rem; width:auto; }
+.rate-star.on { color:#F2A900; }
+.rate-comment { width:100%; border:1px solid var(--line); border-radius:var(--radius); padding:.6rem .75rem; font:400 1rem var(--font-body); resize:vertical; }
+.receipt-lines { border-top:1px solid var(--line); margin:.4rem 0 .6rem; }
+.receipt-line { display:flex; justify-content:space-between; gap:1rem; padding:.45rem 0; border-bottom:1px solid var(--line); }
+.receipt-total { border-bottom:0; color:var(--ink); font-size:1.05rem; }
+.history-item.is-link { cursor:pointer; }
+.history-item.is-link:hover { border-color:var(--ink-mute); }
+@media (max-width: 640px) { .pax-trip { padding-bottom:6.5rem; } }
