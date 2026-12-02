@@ -1395,21 +1395,7 @@
           }).catch(function () { wallet.textContent = "Could not load your driver wallet. Try again."; });
         }
       } else {
-        var pw = $("passengerWalletContent");
-        if (pw.dataset.loaded !== "1") {
-          api("/wallet-list?per_page=10").then(function (r) {
-            var rows = r.body && r.body.data || [];
-            pw.innerHTML = "";
-            if (!Array.isArray(rows) || !rows.length) { pw.textContent = "No wallet transactions yet."; pw.dataset.loaded = "1"; return; }
-            rows.slice(0,10).forEach(function (entry) {
-              var item = document.createElement("article"); item.className = "history-item";
-              var title = document.createElement("strong"); title.textContent = entry.description || String(entry.transaction_type || "Wallet transaction").replace(/_/g," ");
-              var amount = document.createElement("p"); amount.textContent = money(entry.amount, {code:"NGN"});
-              item.append(title, amount); pw.appendChild(item);
-            });
-            pw.dataset.loaded = "1";
-          }).catch(function () { pw.textContent = "Could not load wallet activity. Try again."; });
-        }
+        renderPassengerWallet();
       }
     }
     if (screen === "driver-application") {
@@ -1482,6 +1468,7 @@
         var value = document.createElement("strong"); value.textContent = field[1];
         row.append(label,value); target.appendChild(row);
       });
+      if (!driverMode) { renderEditName(target); renderSavedPlacesSection(target); }
       if (isDriver(currentUser)) {
         var applicationLink = document.createElement("button");
         applicationLink.type = "button";
@@ -1518,6 +1505,7 @@
       driverPollTimer = null;
       initRideMap();
       loadRouteStopSettings();
+      loadSavedPlaces();
       loadPassengerData();
       if (!passengerPollTimer) passengerPollTimer = setInterval(loadCurrentRide, tripPollMs);
     } else {
@@ -1807,6 +1795,170 @@
     });
   }
   $("openSafety").addEventListener("click", openSafetyCenter);
+  // ===== Wallet and account (stage 4): wallet, add money, edit name, saved places =====
+  var savedPlaces = [];
+  function loadSavedPlaces() {
+    return api("/places/saved").then(function (r) {
+      if (r.status === 200 && r.body && Array.isArray(r.body.data)) savedPlaces = r.body.data;
+      renderSavedChips(); return savedPlaces;
+    }).catch(function () { return savedPlaces; });
+  }
+  function renderSavedChips() {
+    var box = $("savedPlaces"); if (!box) return;
+    clear(box); box.hidden = !savedPlaces.length;
+    savedPlaces.forEach(function (p) {
+      var b = el("button", "saved-chip", p.label || "Saved"); b.type = "button"; b.title = p.address;
+      b.addEventListener("click", function () { useSavedPlace(p); }); box.append(b);
+    });
+  }
+  function useSavedPlace(p) {
+    if (activeTrip) return;
+    var which = pickupPoint ? "dropoff" : "pickup"; // a saved place is usually the destination; it fills pickup only while pickup is empty
+    var input = which === "pickup" ? $("pickupAddress") : $("dropoffAddress");
+    input.value = p.address; input.dataset.selectedAddress = p.address;
+    setPoint(which, { lat: Number(p.lat), lng: Number(p.lng) });
+    if (rideMap) setMapView({ lat: Number(p.lat), lng: Number(p.lng) }, 15);
+    if (which === "pickup" && !dropoffPoint) selectMapTarget("dropoff");
+    updateMapHint();
+  }
+  /** A small place search in the shared sheet. Calls onPick({address, lat, lng}). */
+  function pickPlaceSheet(title, onPick) {
+    openTripSheet(function (h) {
+      h.append(sheetTitle(title));
+      var input = el("input", "place-search-input"); input.type = "text"; input.placeholder = "Search for a place or address"; input.setAttribute("aria-label", "Search for a place"); input.autocomplete = "off";
+      var list = el("div", "place-search-list"); var msg = el("p", "msg"); msg.setAttribute("aria-live", "polite");
+      var cancel = el("button", "ghost", "Cancel"); cancel.type = "button"; cancel.addEventListener("click", closeTripSheet);
+      var timer = null, serial = 0;
+      input.addEventListener("input", function () {
+        var q = input.value.trim(); clear(list); setMsg(msg, "", "");
+        if (timer) clearTimeout(timer); if (q.length < 3) return;
+        var n = ++serial;
+        timer = setTimeout(function () {
+          api("/places/search?q=" + encodeURIComponent(q)).then(function (r) {
+            if (n !== serial) return;
+            var hits = r.body && r.body.data || []; clear(list);
+            if (!hits.length) { setMsg(msg, "No matching places. Try a nearby landmark.", "err"); return; }
+            hits.slice(0, 8).forEach(function (hit) {
+              var b = el("button", "address-suggestion"); b.type = "button";
+              b.append(el("strong", "", hit.title || hit.subtitle || "Place"), el("small", "", hit.subtitle || ""));
+              b.addEventListener("click", function () { onPick({ address: [hit.title, hit.subtitle].filter(Boolean).join(", "), lat: Number(hit.lat), lng: Number(hit.lng) }); });
+              list.append(b);
+            });
+          }).catch(function () { setMsg(msg, "Search is unavailable. Try again.", "err"); });
+        }, 350);
+      });
+      h.append(input, list, msg, cancel); input.focus();
+    });
+  }
+  function renderSavedPlacesSection(host) {
+    var sec = el("section", "acct-section"); sec.append(el("h3", "safety-h", "Saved places"));
+    var list = el("div", "saved-list"), msg = el("p", "msg"); msg.setAttribute("aria-live", "polite");
+    function paint() {
+      clear(list);
+      ["home", "work"].forEach(function (kind) {
+        var p = savedPlaces.filter(function (x) { return x.kind === kind; })[0];
+        list.append(placeRow(kind === "home" ? "Home" : "Work", p, function () { setKind(kind); }, p && function () { remove(p); }));
+      });
+      savedPlaces.filter(function (x) { return x.kind === "other"; }).forEach(function (p) { list.append(placeRow(p.label, p, null, function () { remove(p); })); });
+      var others = savedPlaces.filter(function (x) { return x.kind === "other"; }).length;
+      if (others < 10) { var add = el("button", "ghost", "+ Add another place"); add.type = "button"; add.addEventListener("click", addOther); list.append(add); }
+    }
+    function placeRow(label, p, onSet, onRemove) {
+      var row = el("div", "saved-row"), info = el("div", "saved-info");
+      info.append(el("strong", "", label), el("span", "muted small", p ? p.address : "Not set"));
+      row.append(info);
+      if (onSet) { var b = el("button", "ghost", p ? "Change" : "Set"); b.type = "button"; b.addEventListener("click", onSet); row.append(b); }
+      if (onRemove) { var d = el("button", "ghost", "Remove"); d.type = "button"; d.addEventListener("click", onRemove); row.append(d); }
+      return row;
+    }
+    function save(req) {
+      return req.then(function (r) {
+        if (r.status !== 200) throw new Error(r.body && (r.body.message || r.body.errors && Object.values(r.body.errors)[0]) || "Could not save this place.");
+        closeTripSheet(); return loadSavedPlaces().then(paint);
+      }).catch(function (e) { setMsg(msg, String(e.message || e), "err"); closeTripSheet(); });
+    }
+    function setKind(kind) { pickPlaceSheet(kind === "home" ? "Set your home" : "Set your work", function (pl) { save(api("/places/saved/" + kind, { method: "PUT", body: JSON.stringify(pl) })); }); }
+    function addOther() {
+      pickPlaceSheet("Add a place", function (pl) {
+        var name = window.prompt("Name this place", pl.address.split(",")[0].slice(0, 40)); if (name === null) { closeTripSheet(); return; }
+        pl.label = name.trim().slice(0, 40); save(api("/places/saved", { method: "POST", body: JSON.stringify(pl) }));
+      });
+    }
+    function remove(p) { api("/places/saved/" + p.id, { method: "DELETE" }).then(function () { return loadSavedPlaces().then(paint); }).catch(function () { setMsg(msg, "Could not remove this place.", "err"); }); }
+    sec.append(list, msg); host.append(sec);
+    loadSavedPlaces().then(paint); paint();
+  }
+  function renderEditName(host) {
+    var sec = el("section", "acct-section"); sec.append(el("h3", "safety-h", "Your name"));
+    var f = el("input", "acct-input"); f.type = "text"; f.maxLength = 100; f.value = currentUser.first_name || ""; f.placeholder = "First name"; f.setAttribute("aria-label", "First name"); f.autocomplete = "given-name";
+    var l = el("input", "acct-input"); l.type = "text"; l.maxLength = 100; l.value = currentUser.last_name || ""; l.placeholder = "Last name"; l.setAttribute("aria-label", "Last name"); l.autocomplete = "family-name";
+    var msg = el("p", "msg"); msg.setAttribute("aria-live", "polite");
+    var save = el("button", "primary", "Save name"); save.type = "button";
+    save.addEventListener("click", function () {
+      if (!f.value.trim() || !l.value.trim()) { setMsg(msg, "Enter your first and last name.", "err"); return; }
+      save.disabled = true;
+      api("/update-profile", { method: "POST", body: JSON.stringify({ first_name: f.value.trim(), last_name: l.value.trim() }) }).then(function (r) {
+        if (r.status !== 200 || !r.body || !r.body.data) throw new Error(r.body && (r.body.message || r.body.errors && Object.values(r.body.errors)[0]) || "Could not save your name.");
+        currentUser.first_name = f.value.trim(); currentUser.last_name = l.value.trim(); currentUser.display_name = r.body.data.display_name || (f.value.trim() + " " + l.value.trim());
+        setMsg(msg, "Name saved.", "ok");
+      }).catch(function (e) { setMsg(msg, String(e.message || e), "err"); }).finally(function () { save.disabled = false; });
+    });
+    sec.append(f, l, save, msg); host.append(sec);
+  }
+  var TXN_LABEL = { topup: "Wallet top-up", ride_payment: "Ride payment", refund: "Refund", adjustment: "Adjustment", transfer_in: "Money received", transfer_out: "Money sent", withdrawal: "Withdrawal", commission: "Commission", ride_earning: "Ride earning", legacy_import: "Earlier balance" };
+  function renderPassengerWallet() {
+    var pw = $("passengerWalletContent"); pw.textContent = "Loading…";
+    var cur = { code: "NGN" }, listBox = el("div", "history-list"), more = null;
+    function rows(list) {
+      list.forEach(function (x) {
+        var credit = x.type === "credit", item = el("article", "history-item wallet-txn");
+        var left = el("div", "wallet-txn-info");
+        left.append(el("strong", "", x.description || TXN_LABEL[x.transaction_type] || String(x.transaction_type || "Transaction").replace(/_/g, " ")), el("span", "muted small", x.created_at ? new Date(x.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : ""));
+        item.append(left, el("span", "wallet-amount " + (credit ? "credit" : "debit"), (credit ? "+" : "−") + money(x.amount, cur)));
+        listBox.append(item);
+      });
+    }
+    function page(n) {
+      return api("/wallet-list?per_page=15&page=" + n).then(function (r) {
+        if (r.status !== 200 || !r.body) throw new Error("Could not load your wallet. Try again.");
+        var b = r.body; cur = { code: b.wallet_balance && b.wallet_balance.currency || "NGN" };
+        if (n === 1) {
+          clear(pw);
+          var card = el("div", "wallet-card");
+          card.append(el("p", "muted", "Wallet balance"), el("p", "wallet-balance", money(b.wallet_balance && b.wallet_balance.total_amount, cur)));
+          var add = el("button", "primary", "Add money"); add.type = "button"; add.addEventListener("click", showAddMoney); card.append(add);
+          pw.append(card, el("h3", "safety-h", "Activity"), listBox);
+        }
+        if (!(b.data || []).length && n === 1) listBox.append(el("p", "muted", "No wallet transactions yet."));
+        rows(b.data || []);
+        if (more) { more.remove(); more = null; }
+        var pg = b.pagination || {};
+        if (Number(pg.currentPage) < Number(pg.totalPages)) {
+          more = el("button", "ghost wallet-more", "Load more"); more.type = "button"; more.addEventListener("click", function () { more.disabled = true; page(n + 1).catch(function () { more.disabled = false; }); });
+          pw.append(more);
+        }
+      });
+    }
+    page(1).catch(function (e) { pw.textContent = e.message || "Could not load your wallet. Try again."; });
+  }
+  function showAddMoney() {
+    openTripSheet(function (h) {
+      h.append(sheetTitle("Add money"));
+      var body = el("div", "addmoney-body"); body.append(el("p", "muted", "Getting your account number…"));
+      var done = el("button", "primary", "Done"); done.type = "button"; done.addEventListener("click", closeTripSheet);
+      h.append(body, done);
+      api("/wallet/virtual-account").then(function (r) {
+        if (r.status !== 200 || !r.body || !r.body.data) throw new Error(r.body && r.body.message || "Bank transfer top-up is not available right now.");
+        var a = r.body.data; clear(body);
+        body.append(el("p", "muted", "Transfer any amount from your bank app to this account. Your wallet is credited automatically, usually within a minute."));
+        [["Bank", a.bank_name], ["Account number", a.account_number], ["Account name", a.account_name]].forEach(function (f) {
+          var row = el("div", "receipt-line"); row.append(el("span", "muted", f[0]), el("strong", "", f[1] || ""));
+          if (f[0] === "Account number") { var c = el("button", "ghost addmoney-copy", "Copy"); c.type = "button"; c.addEventListener("click", function () { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(String(a.account_number)).then(function () { c.textContent = "Copied"; }, function () {}); }); row.append(c); }
+          body.append(row);
+        });
+      }).catch(function (e) { clear(body); body.append(el("p", "msg err", e.message)); });
+    });
+  }
   function loadHistory() {
     api("/ride/history").then(function (r) {
       if (r.status !== 200 || !r.body || r.body.status === false) return;

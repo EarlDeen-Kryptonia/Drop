@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { withDb } from "../db";
 import { requireAuth, USER_COLUMNS } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { UNIQUE_VIOLATION } from "../db";
 import { MESSAGES, readBody, validationFailed } from "../lib/legacy";
 import { serializeService, serializeUser } from "../serializers/user";
@@ -82,7 +83,7 @@ const text = (v: unknown, max: number): string | null => (typeof v === "string" 
  * Profile update. Used after login to link the chat (Firebase) uid, to save the push id, and from the
  * edit-profile screen. Only the fields that arrive are changed; an empty value never wipes a field.
  */
-legacyRoutes.post("/update-profile", withDb, requireAuth, async (c) => {
+legacyRoutes.post("/update-profile", withDb, requireWebOrBearer, async (c) => {
   const me = c.get("user");
   const db = c.get("db");
   const b = await readBody(c);

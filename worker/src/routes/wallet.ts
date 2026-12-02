@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { UNIQUE_VIOLATION, withDb } from "../db";
 import { requireAuth } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { loadGateway, loadSecrets } from "../lib/gateway-creds";
 import { createStaticAccount, normalizePhone, pocketfiBase, resolveCustomers, verifySignature } from "../lib/pocketfi";
 import { postToWallet, toMoney } from "../lib/wallet";
@@ -31,7 +32,7 @@ walletRoutes.get("/wallet-detail", withDb, requireAuth, async (c) => {
 });
 
 /** Legacy "wallet-list": ledger, newest first, with the legacy field names the apps read. */
-walletRoutes.get("/wallet-list", withDb, requireAuth, async (c) => {
+walletRoutes.get("/wallet-list", withDb, requireWebOrBearer, async (c) => {
   const me = c.get("user");
   const db = c.get("db");
   const perPage = Math.min(Math.max(Number(c.req.query("per_page")) || 20, 1), 100);
@@ -70,7 +71,7 @@ walletRoutes.get("/payment-gateway-list", withDb, requireAuth, async (c) => {
  * The user's own bank account for topping up the wallet by transfer. Created at Pocketfi the first
  * time it is asked for, then reused. The app shows the number with a Copy button.
  */
-walletRoutes.get("/wallet/virtual-account", withDb, requireAuth, async (c) => {
+walletRoutes.get("/wallet/virtual-account", withDb, requireWebOrBearer, async (c) => {
   const me = c.get("user");
   const db = c.get("db");
   const kind = kindOf(me);
