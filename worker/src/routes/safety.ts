@@ -4,6 +4,7 @@ import type { Client } from "pg";
 import type { AppEnv } from "../env";
 import { withDb } from "../db";
 import { requireAuth } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { audit, guard } from "../lib/permissions";
 import { readBody, validationFailed } from "../lib/legacy";
 import { sendEmail } from "../lib/email";
@@ -73,7 +74,7 @@ export async function adminEmails(db: Client): Promise<string[]> {
   return (await db.query("select email from app.users where user_type = 'admin' and deleted_at is null and email is not null and status = 'active' order by id limit 5")).rows.map((r) => String(r.email));
 }
 
-safetyRoutes.post("/sos/alert", withDb, requireAuth, async (c) => raiseSos(c, await readBody(c)));
+safetyRoutes.post("/sos/alert", withDb, requireWebOrBearer, async (c) => raiseSos(c, await readBody(c)));
 // The older screens call this name.
 safetyRoutes.post("/admin-sos-notify", withDb, requireAuth, async (c) => raiseSos(c, await readBody(c)));
 

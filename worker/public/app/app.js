@@ -1606,6 +1606,7 @@
     var fare = el("div", "trip-fare");
     fare.append(el("span", "", (trip.service && trip.service.name || "Ride") + " · " + String(trip.payment_method || "cash")), el("strong", "", money(trip.fare, trip.currency)));
     body.append(fare);
+    var safe = el("button", "ghost trip-safety", "Safety & share trip"); safe.type = "button"; safe.addEventListener("click", openSafetyCenter); body.append(safe);
     if (["searching", "accepted", "arrived"].indexOf(st) >= 0) {
       var cancel = el("button", "ghost trip-cancel", "Cancel ride"); cancel.type = "button";
       cancel.addEventListener("click", confirmCancel); body.append(cancel);
@@ -1715,6 +1716,97 @@
       });
     }).catch(function (e) { setPassengerMessage(e.message, "err"); });
   }
+  // ===== Safety Center (stage 3): SOS, trip sharing, safety tips =====
+  var LIVE_STATUSES = ["accepted", "arrived", "in_progress"];
+  function getPosition() {
+    return new Promise(function (resolve) {
+      if (!navigator.geolocation) return resolve(null);
+      navigator.geolocation.getCurrentPosition(function (p) { resolve({ lat: p.coords.latitude, lng: p.coords.longitude }); }, function () { resolve(null); }, { enableHighAccuracy: true, timeout: 7000, maximumAge: 20000 });
+    });
+  }
+  function openSafetyCenter() {
+    openTripSheet(function (h) {
+      h.append(sheetTitle("Safety Center"));
+      h.append(el("p", "muted", "Help is one tap away, on a trip or off it."));
+      var sos = el("button", "safety-sos", "Emergency SOS"); sos.type = "button";
+      sos.addEventListener("click", confirmSos); h.append(sos);
+      h.append(el("p", "muted small", "Sends your location and trip details to the DROP safety team. If you are in immediate danger, also call your local emergency number (112 in Nigeria)."));
+      var share = el("section", "safety-share"); share.append(el("h3", "safety-h", "Share my trip"));
+      var live = activeTrip && LIVE_STATUSES.indexOf(String(activeTrip.status)) >= 0;
+      if (!live) share.append(el("p", "muted small", "Available once a driver is on the way. Friends and family can follow the trip on a live map."));
+      else {
+        var go = el("button", "ghost", "Create a share link"); go.type = "button";
+        var out = el("div", "safety-share-out"); var msg = el("p", "msg"); msg.setAttribute("aria-live", "polite");
+        go.addEventListener("click", function () {
+          go.disabled = true;
+          api("/ride/share", { method: "POST", body: "{}" }).then(function (r) {
+            if (r.status !== 200 || !r.body || !r.body.url) throw new Error(r.body && r.body.message || "Could not create a share link.");
+            go.hidden = true; renderShareOut(out, r.body, msg);
+          }).catch(function (e) { go.disabled = false; setMsg(msg, e.message, "err"); });
+        });
+        share.append(go, out, msg);
+      }
+      h.append(share);
+      var tips = el("section", "safety-tips"); tips.append(el("h3", "safety-h", "Ride safely"));
+      var ul = el("ul", "safety-list");
+      ["Check the plate, car and driver photo before you get in.", "Ask your driver to say your name, and share the pickup code only with your driver.", "Share your trip with someone you trust.", "Sit in the back and keep your seat belt on."].forEach(function (t) { ul.append(el("li", "", t)); });
+      tips.append(ul); h.append(tips);
+      var close = el("button", "primary", "Close"); close.type = "button"; close.addEventListener("click", closeTripSheet); h.append(close);
+    });
+  }
+  function renderShareOut(out, data, msg) {
+    clear(out);
+    var input = el("input", "safety-link"); input.type = "text"; input.readOnly = true; input.value = data.url; input.setAttribute("aria-label", "Share link");
+    var row = el("div", "sheet-actions");
+    var copy = el("button", "ghost", "Copy link"); copy.type = "button";
+    copy.addEventListener("click", function () {
+      var done = function () { setMsg(msg, "Link copied.", "ok"); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(data.url).then(done, function () { input.select(); setMsg(msg, "Press copy on your keyboard to copy the link.", "ok"); });
+      else { input.select(); setMsg(msg, "Press copy on your keyboard to copy the link.", "ok"); }
+    });
+    row.append(copy);
+    if (navigator.share) { var sh = el("button", "primary", "Share…"); sh.type = "button"; sh.addEventListener("click", function () { navigator.share({ text: data.message, url: data.url }).catch(function () {}); }); row.append(sh); }
+    var stop = el("button", "ghost safety-stop", "Stop sharing"); stop.type = "button";
+    stop.addEventListener("click", function () {
+      stop.disabled = true;
+      api("/ride/share/stop", { method: "POST", body: "{}" }).then(function (r) {
+        if (r.status !== 200) throw new Error(r.body && r.body.message || "Could not stop sharing.");
+        clear(out); setMsg(msg, "Sharing stopped. The link no longer works.", "ok");
+      }).catch(function (e) { stop.disabled = false; setMsg(msg, e.message, "err"); });
+    });
+    out.append(input, row, stop);
+  }
+  function confirmSos() {
+    openTripSheet(function (h) {
+      h.append(sheetTitle("Send an emergency alert?"));
+      h.append(el("p", "muted", "The DROP safety team will see your location and trip details and act on it straight away."));
+      var note = el("textarea", "rate-comment"); note.maxLength = 500; note.rows = 2; note.placeholder = "What is happening? (optional)"; note.setAttribute("aria-label", "What is happening");
+      var msg = el("p", "msg"); msg.setAttribute("aria-live", "polite");
+      var row = el("div", "sheet-actions");
+      var back = el("button", "ghost", "Not now"); back.type = "button"; back.addEventListener("click", closeTripSheet);
+      var send = el("button", "safety-sos safety-sos-go", "Send SOS"); send.type = "button";
+      send.addEventListener("click", function () {
+        send.disabled = true; setMsg(msg, "Getting your location…", "ok");
+        getPosition().then(function (pos) {
+          var body = { message: note.value.trim() };
+          if (activeTrip) body.ride_request_id = activeTrip.id;
+          if (pos) { body.latitude = pos.lat; body.longitude = pos.lng; }
+          return api("/sos/alert", { method: "POST", body: JSON.stringify(body) }).then(function (r) {
+            if (!r.body || r.body.status !== true) throw new Error(r.body && r.body.message || "We could not send your alert. Call your local emergency number.");
+            openTripSheet(function (h2) {
+              h2.append(sheetTitle("Alert sent"));
+              h2.append(el("p", "", r.body.message || "Your alert has been sent. Help is being arranged."));
+              h2.append(el("p", "muted small", pos ? "Your location was shared." : "Your location could not be read, so none was shared. Tell the team where you are if they contact you."));
+              h2.append(el("p", "muted small", "If you are in immediate danger, call your local emergency number (112 in Nigeria)."));
+              var ok = el("button", "primary", "Done"); ok.type = "button"; ok.addEventListener("click", closeTripSheet); h2.append(ok);
+            });
+          });
+        }).catch(function (e) { send.disabled = false; setMsg(msg, e.message, "err"); });
+      });
+      row.append(back, send); h.append(note, msg, row);
+    });
+  }
+  $("openSafety").addEventListener("click", openSafetyCenter);
   function loadHistory() {
     api("/ride/history").then(function (r) {
       if (r.status !== 200 || !r.body || r.body.status === false) return;
@@ -1723,10 +1815,15 @@
       if (!rows.length) { host.textContent = "No completed trips yet."; return; }
       rows.slice(0, 10).forEach(function (trip) {
         var item = document.createElement("article"); item.className = "history-item";
-        var title = document.createElement("strong"); title.textContent = "Trip #" + trip.id + " · " + String(trip.status || "").replace(/_/g, " ");
+        var when = trip.completed_at || trip.created_at;
+        var head = document.createElement("div"); head.className = "history-head";
+        var title = document.createElement("strong"); title.textContent = (trip.service && trip.service.name || "Trip") + (when ? " · " + new Date(when).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "");
+        var badge = document.createElement("span"); badge.className = "history-badge history-" + String(trip.status); badge.textContent = String(trip.status || "").replace(/_/g, " ");
+        head.append(title, badge);
         var detail = document.createElement("p"); detail.textContent = (trip.pickup && trip.pickup.address || "Pickup") + " → " + (trip.dropoff && trip.dropoff.address || "Destination");
-        var fare = document.createElement("span"); fare.textContent = money(trip.fare, trip.currency);
-        item.append(title, detail, fare);
+        var fare = document.createElement("span"); fare.className = "history-fare";
+        fare.textContent = trip.status === "completed" ? money(trip.fare, trip.currency) : Number(trip.cancellation_fee) > 0 ? "Fee " + money(trip.cancellation_fee, trip.currency) : "No charge";
+        item.append(head, detail, fare);
         if (trip.status === "completed") {
           item.classList.add("is-link"); item.tabIndex = 0; item.setAttribute("role", "button"); item.setAttribute("aria-label", "View receipt for trip " + trip.id);
           item.addEventListener("click", function () { showReceipt(Number(trip.id)); });

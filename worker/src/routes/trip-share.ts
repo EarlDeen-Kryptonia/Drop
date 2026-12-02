@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { withDb } from "../db";
-import { requireAuth } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { mapSettings } from "../lib/maps";
 
 export const tripShareRoutes = new Hono<AppEnv>();
@@ -15,7 +15,7 @@ const newToken = () => {
 const LIVE = ["accepted", "arrived", "in_progress"];
 
 /** Passenger: create (or reuse) the share link for the trip in progress. */
-tripShareRoutes.post("/ride/share", withDb, requireAuth, async (c) => {
+tripShareRoutes.post("/ride/share", withDb, requireWebOrBearer, async (c) => {
   const db = c.get("db");
   const me = c.get("user");
   const ride = (await db.query("select id, status from app.ride_requests where rider_id = $1 and status = any($2) order by id desc limit 1", [me.id, LIVE])).rows[0];
@@ -28,7 +28,7 @@ tripShareRoutes.post("/ride/share", withDb, requireAuth, async (c) => {
 });
 
 /** Passenger: stop sharing. Links made for this trip stop working at once. */
-tripShareRoutes.post("/ride/share/stop", withDb, requireAuth, async (c) => {
+tripShareRoutes.post("/ride/share/stop", withDb, requireWebOrBearer, async (c) => {
   await c.get("db").query("update app.trip_shares set revoked = true where user_id = $1 and not revoked", [c.get("user").id]);
   return c.json({ message: "Sharing stopped" });
 });
