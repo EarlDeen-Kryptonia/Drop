@@ -1534,15 +1534,17 @@
     passengerPollTimer = setInterval(loadCurrentRide, ms);
   }
   function setTripMessage(text, kind) { setMsg($("tripMsg"), text, kind); }
+  var sheetCleanup = null, sheetLocked = false;
   function openTripSheet(build) {
+    if (sheetCleanup) { var cu = sheetCleanup; sheetCleanup = null; cu(); }
     var host = $("tripSheetBody"); clear(host); build(host);
     $("tripSheet").hidden = false; document.body.classList.add("sheet-open");
     var f = host.querySelector("button:not([disabled]),textarea"); if (f) f.focus();
   }
-  function closeTripSheet() { $("tripSheet").hidden = true; document.body.classList.remove("sheet-open"); }
+  function closeTripSheet() { if (sheetCleanup) { var cu = sheetCleanup; sheetCleanup = null; cu(); } sheetLocked = false; $("tripSheet").hidden = true; document.body.classList.remove("sheet-open"); }
   function sheetTitle(text) { var h = el("h2", "pax-title", text); h.id = "tripSheetTitle"; return h; }
-  $("tripSheet").addEventListener("click", function (e) { if (e.target === $("tripSheet")) closeTripSheet(); });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("tripSheet").hidden) closeTripSheet(); });
+  $("tripSheet").addEventListener("click", function (e) { if (e.target === $("tripSheet") && !sheetLocked) closeTripSheet(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("tripSheet").hidden && !sheetLocked) closeTripSheet(); });
 
   function etaText(trip) {
     var e = trip.eta; if (!e || !Number.isFinite(Number(e.minutes))) return "";
@@ -1573,6 +1575,7 @@
       card.append(av, info);
       if (v.plate) card.append(el("span", "trip-plate", v.plate));
       body.append(card);
+      if (LIVE_STATUSES.indexOf(st) >= 0) { var acts = tripActions(trip); if (acts) body.append(acts); }
     }
     var pc = trip.pickup_code;
     if (pc && (st === "accepted" || st === "arrived")) {
@@ -1649,6 +1652,7 @@
     } catch (_) {}
   }
   function tripEnded(prev) {
+    chatUnread = 0; chatEnabled = true; callInfo.can_call = false; pollTick = 0;
     clearTripMarkers(); if (driverMarker) { removeMapMarker(driverMarker); driverMarker = null; } tripFitKey = "";
     resetBooking(); loadHistory(); loadScheduled();
     api("/ride/history").then(function (r) {
@@ -2025,6 +2029,218 @@
   $("whenLater").addEventListener("click", function () { if (!whenLater) setWhen(true); });
   $("whenInput").addEventListener("change", function () { invalidateRideQuote(); });
   $("schedLink").addEventListener("click", function () { activateAppScreen("trips"); });
+  // ===== Chat and call with the driver (stage 6) =====
+  var chatUnread = 0, chatEnabled = true, callInfo = { can_call: false }, pollTick = 0, extrasBusy = false, incomingShown = 0, activeConn = null;
+  var SDKS = {
+    livekit: { url: "https://cdn.jsdelivr.net/npm/livekit-client@2.9.9/dist/livekit-client.umd.js", integrity: "sha384-RjBgsPF9bbl5Ic/cgmgY3iT/xyv6lmWflh97fxWh+PrhxUuphm1ADENeoDNx7KZm", g: "LivekitClient" },
+    agora: { url: "https://cdn.jsdelivr.net/npm/agora-rtc-sdk-ng@4.23.4/AgoraRTC_N-production.js", integrity: "sha384-6FtBMebaaZXlGlWhXzo2bbQulZgxWQdXXwcq8LYeKn/nHi661pYCqFCPYR8zF2nP", g: "AgoraRTC" }
+  };
+  function updateChatBadge() {
+    document.querySelectorAll(".trip-chat-badge").forEach(function (b) { b.textContent = chatUnread > 99 ? "99+" : String(chatUnread); b.hidden = chatUnread < 1; });
+  }
+  function tripActions(trip) {
+    var row = el("div", "trip-actions");
+    if (chatEnabled) {
+      var m = el("button", "ghost trip-act", "Message"); m.type = "button";
+      var badge = el("span", "trip-chat-badge", String(chatUnread)); badge.hidden = chatUnread < 1; m.append(badge);
+      m.addEventListener("click", function () { openChat(trip); }); row.append(m);
+    }
+    if (callInfo.can_call) { var c = el("button", "ghost trip-act", "Call"); c.type = "button"; c.addEventListener("click", function () { startCall(trip); }); row.append(c); }
+    return row.childNodes.length ? row : null;
+  }
+  function pollTripExtras(trip) {
+    if (extrasBusy || !trip.driver || LIVE_STATUSES.indexOf(String(trip.status)) < 0) return;
+    extrasBusy = true; pollTick++;
+    var jobs = [];
+    if (!$("tripSheet").hidden && $("tripSheetBody").querySelector(".chat-list")) { /* the open chat polls itself */ }
+    else jobs.push(api("/ride/" + trip.id + "/chat?limit=1").then(function (r) {
+      var d = r.status === 200 && r.body && r.body.data; if (!d) return;
+      var want = !!d.enabled, n = Number(d.unread || 0);
+      if (want !== chatEnabled || n !== chatUnread) { chatEnabled = want; chatUnread = n; if (activeTrip && activeTrip.id === trip.id) { renderTrip(activeTrip); } }
+    }));
+    if (pollTick % 2 === 1) jobs.push(api("/ride/" + trip.id + "/call/status").then(function (r) {
+      var d = r.status === 200 && r.body && r.body.data; if (!d) return;
+      var can = !!d.can_call; if (can !== callInfo.can_call) { callInfo.can_call = can; if (activeTrip && activeTrip.id === trip.id) renderTrip(activeTrip); }
+    }));
+    if (callInfo.can_call && !activeConn && !incomingShown) jobs.push(api("/calls/incoming").then(function (r) {
+      var d = r.status === 200 && r.body && r.body.data; if (d && d.id && d.status === "ringing" && !activeConn && !incomingShown) showIncomingCall(d);
+    }));
+    Promise.all(jobs.map(function (p) { return p.catch(function () {}); })).then(function () { extrasBusy = false; });
+  }
+  function clock(sec) { sec = Math.max(0, Math.round(Number(sec) || 0)); return Math.floor(sec / 60) + ":" + pad2(sec % 60); }
+
+  // ---- Chat ----
+  function openChat(trip) {
+    var name = trip.driver && trip.driver.name || "your driver", last = 0, seen = {}, alive = true, timer = null, audio = null;
+    openTripSheet(function (h) {
+      h.append(sheetTitle("Chat with " + name));
+      var list = el("div", "chat-list"); list.setAttribute("aria-live", "polite");
+      var note = el("p", "muted small chat-note");
+      var form = el("div", "chat-form");
+      var ta = el("textarea", "chat-input"); ta.rows = 1; ta.maxLength = 1000; ta.placeholder = "Message"; ta.setAttribute("aria-label", "Message");
+      var send = el("button", "primary", "Send"); send.type = "button";
+      form.append(ta, send);
+      var close = el("button", "ghost chat-close", "Close"); close.type = "button"; close.addEventListener("click", closeTripSheet);
+      h.append(list, note, form, close);
+      function bubble(m) {
+        var b = el("div", "chat-msg " + (m.mine ? "mine" : "theirs"));
+        if (m.kind === "voice") {
+          var p = el("button", "chat-voice", "▶ Voice message" + (m.seconds != null ? " · " + clock(m.seconds) : "")); p.type = "button";
+          p.addEventListener("click", function () {
+            if (audio) { audio.pause(); audio = null; }
+            api("/ride/" + trip.id + "/chat/messages/" + m.id + "/audio-url").then(function (r) {
+              if (!r.body || !r.body.data || !r.body.data.url) throw new Error("x");
+              audio = new Audio(r.body.data.url); return audio.play();
+            }).catch(function () { setMsg(msgEl, "Could not play this voice message.", "err"); });
+          });
+          b.append(p);
+        } else b.append(el("span", "chat-text", m.body || ""));
+        b.append(el("span", "chat-time", new Date(m.created_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })));
+        return b;
+      }
+      var msgEl = el("p", "msg"); note.after(msgEl);
+      function paint(msgs) {
+        var stick = list.scrollHeight - list.scrollTop - list.clientHeight < 60 || !list.childNodes.length;
+        msgs.forEach(function (m) {
+          if (seen[m.id]) return; seen[m.id] = 1; last = Math.max(last, m.id);
+          var pend = list.querySelector('[data-cid="' + m.client_id + '"]'); if (pend) pend.remove();
+          list.append(bubble(m));
+        });
+        if (stick) list.scrollTop = list.scrollHeight;
+      }
+      function poll() {
+        api("/ride/" + trip.id + "/chat" + (last ? "?after=" + last : "?limit=50")).then(function (r) {
+          var d = alive && r.status === 200 && r.body && r.body.data; if (!d) return;
+          chatEnabled = !!d.enabled; chatUnread = 0;
+          var fresh = (d.messages || []).some(function (m) { return !seen[m.id]; });
+          paint(d.messages || []);
+          if (fresh || !last) api("/ride/" + trip.id + "/chat/read", { method: "POST", body: "{}" }).catch(function () {});
+          note.textContent = !d.enabled ? "Chat is switched off right now." : d.can_send ? "" : "This chat is closed. Messages can be sent only while the trip is open.";
+          ta.disabled = !d.can_send; send.disabled = !d.can_send;
+          if (!list.childNodes.length && d.can_send) note.textContent = "Say hello. Never share your pickup code in a message.";
+        }).catch(function () {});
+      }
+      function doSend() {
+        var body = ta.value.trim(); if (!body) return;
+        var cid = "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+        var pend = bubble({ mine: true, kind: "text", body: body, created_at: new Date().toISOString() }); pend.dataset.cid = cid; pend.classList.add("pending"); list.append(pend); list.scrollTop = list.scrollHeight;
+        ta.value = ""; setMsg(msgEl, "", "");
+        api("/ride/" + trip.id + "/chat/messages", { method: "POST", body: JSON.stringify({ client_id: cid, body: body }) }).then(function (r) {
+          if ((r.status !== 201 && r.status !== 200) || !r.body || !r.body.data) throw new Error(r.body && r.body.message || "Message not sent.");
+          paint([r.body.data]);
+        }).catch(function (e) { pend.classList.add("failed"); ta.value = body; setMsg(msgEl, String(e.message || e), "err"); });
+      }
+      send.addEventListener("click", doSend);
+      ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); } });
+      poll(); timer = setInterval(poll, 4000);
+      sheetCleanup = function () { alive = false; clearInterval(timer); if (audio) { audio.pause(); audio = null; } };
+      updateChatBadge();
+    });
+  }
+
+  // ---- Calls (LiveKit or Agora, whichever the admin set up) ----
+  function loadSdk(provider) {
+    return new Promise(function (resolve, reject) {
+      var s = SDKS[provider]; if (!s) return reject(new Error("Calling is not supported in this browser."));
+      if (window[s.g]) return resolve(window[s.g]);
+      var tag = document.createElement("script"); tag.src = s.url; tag.integrity = s.integrity; tag.crossOrigin = "anonymous";
+      tag.onload = function () { window[s.g] ? resolve(window[s.g]) : reject(new Error("Could not load the calling component.")); };
+      tag.onerror = function () { reject(new Error("Could not load the calling component. Check your connection.")); };
+      document.head.append(tag);
+    });
+  }
+  function connectCall(join) {
+    return loadSdk(join.provider).then(function (sdk) {
+      if (join.provider === "livekit") {
+        var room = new sdk.Room();
+        room.on(sdk.RoomEvent.TrackSubscribed, function (track) { if (track.kind === "audio") { var a = track.attach(); a.style.display = "none"; document.body.appendChild(a); } });
+        room.on(sdk.RoomEvent.TrackUnsubscribed, function (track) { track.detach().forEach(function (x) { x.remove(); }); });
+        return room.connect(join.url, join.token).then(function () { return room.localParticipant.setMicrophoneEnabled(true); })
+          .then(function () { return { leave: function () { try { room.disconnect(); } catch (_) {} } }; })
+          .catch(function (e) { try { room.disconnect(); } catch (_) {} throw e; });
+      }
+      var client = sdk.createClient({ mode: "rtc", codec: "vp8" }), mic = null;
+      client.on("user-published", function (user, type) { client.subscribe(user, type).then(function () { if (type === "audio" && user.audioTrack) user.audioTrack.play(); }); });
+      var leave = function () { try { if (mic) { mic.stop(); mic.close(); } client.leave(); } catch (_) {} };
+      return client.join(join.app_id, join.room, join.token, join.uid).then(function () { return sdk.createMicrophoneAudioTrack(); })
+        .then(function (t) { mic = t; return client.publish([t]); }).then(function () { return { leave: leave }; })
+        .catch(function (e) { leave(); throw e; });
+    });
+  }
+  var CALL_END = { ended: "Call ended", declined: "Call declined", cancelled: "Call cancelled", missed: "No answer", failed: "Call could not connect", expired: "No answer" };
+  function runCall(call, join, peer, role) {
+    var done = false, poll = null, tick = null, answeredAt = null, conn = null;
+    openTripSheet(function (h) {
+      sheetLocked = true;
+      h.append(sheetTitle(peer));
+      var status = el("p", "call-status", role === "caller" ? "Calling…" : "Connecting…"); status.setAttribute("aria-live", "polite");
+      var action = el("button", "safety-sos call-end", role === "caller" ? "Cancel call" : "End call"); action.type = "button";
+      h.append(status, action);
+      function finish(text) {
+        if (done) return; done = true; clearInterval(poll); clearInterval(tick);
+        if (conn) conn.leave(); activeConn = null; sheetLocked = false; sheetCleanup = null;
+        status.textContent = text; action.className = "primary"; action.textContent = "Close"; action.disabled = false;
+        action.onclick = closeTripSheet;
+      }
+      var ringing = true;
+      action.addEventListener("click", function () {
+        if (done) return; action.disabled = true;
+        api("/call/" + call.id + "/" + (ringing && role === "caller" ? "cancel" : "end"), { method: "POST", body: "{}" }).finally(function () { finish(ringing && role === "caller" ? "Call cancelled" : "Call ended"); });
+      });
+      activeConn = { leave: function () { if (conn) conn.leave(); } };
+      connectCall(join).then(function (c) { if (done) { c.leave(); return; } conn = c; activeConn = c; }).catch(function (e) {
+        api("/call/" + call.id + "/failed", { method: "POST", body: "{}" }).catch(function () {});
+        var denied = e && (e.name === "NotAllowedError" || /permission|denied|NotAllowed/i.test(String(e.message || e)));
+        finish(denied ? "Allow microphone access in your browser to make calls." : String(e && e.message || "Call could not connect."));
+      });
+      function check() {
+        api("/call/" + call.id).then(function (r) {
+          var d = r.status === 200 && r.body && r.body.data; if (!d || done) return;
+          if (d.status === "active") {
+            ringing = false; action.textContent = "End call"; action.disabled = false;
+            if (!answeredAt) { answeredAt = d.answered_at ? new Date(d.answered_at).getTime() : Date.now(); tick = setInterval(function () { status.textContent = "Connected · " + clock((Date.now() - answeredAt) / 1000); }, 1000); }
+          } else if (d.status !== "ringing") finish(CALL_END[d.status] || "Call ended");
+        }).catch(function () {});
+      }
+      if (role === "callee") { ringing = false; }
+      poll = setInterval(check, 2000);
+      sheetCleanup = function () { if (!done) { api("/call/" + call.id + "/end", { method: "POST", body: "{}" }).catch(function () {}); finish("Call ended"); } };
+    });
+  }
+  function startCall(trip) {
+    setTripMessage("Starting your call…", "ok");
+    api("/ride/" + trip.id + "/call", { method: "POST", body: "{}" }).then(function (r) {
+      if (r.status !== 200 || !r.body || !r.body.data || !r.body.data.join) throw new Error(r.body && r.body.message || "Could not start the call.");
+      setTripMessage("", ""); runCall(r.body.data.call, r.body.data.join, r.body.data.peer && r.body.data.peer.name || (trip.driver && trip.driver.name) || "Your driver", "caller");
+    }).catch(function (e) { setTripMessage(String(e.message || e), "err"); });
+  }
+  function showIncomingCall(call) {
+    incomingShown = call.id;
+    var timer = null;
+    openTripSheet(function (h) {
+      sheetLocked = true;
+      var who = call.caller_name || "Your driver";
+      h.append(sheetTitle(who + " is calling"));
+      var msg = el("p", "msg"); msg.setAttribute("aria-live", "polite");
+      var row = el("div", "sheet-actions");
+      var no = el("button", "ghost", "Decline"); no.type = "button";
+      var yes = el("button", "primary", "Accept"); yes.type = "button";
+      function leave(text) { clearInterval(timer); sheetLocked = false; sheetCleanup = null; incomingShown = 0; closeTripSheet(); if (text) setTripMessage(text, ""); }
+      no.addEventListener("click", function () { no.disabled = yes.disabled = true; api("/call/" + call.id + "/decline", { method: "POST", body: "{}" }).finally(function () { leave(""); }); });
+      yes.addEventListener("click", function () {
+        no.disabled = yes.disabled = true;
+        api("/call/" + call.id + "/accept", { method: "POST", body: "{}" }).then(function (r) {
+          if (r.status !== 200 || !r.body || !r.body.data || !r.body.data.join) throw new Error(r.body && r.body.message || "This call has ended.");
+          clearInterval(timer); sheetCleanup = null; incomingShown = 0; runCall(r.body.data.call, r.body.data.join, who, "callee");
+        }).catch(function (e) { no.disabled = yes.disabled = false; setMsg(msg, String(e.message || e), "err"); });
+      });
+      row.append(no, yes); h.append(msg, row);
+      timer = setInterval(function () {
+        api("/call/" + call.id).then(function (r) { var d = r.status === 200 && r.body && r.body.data; if (d && d.status !== "ringing" && d.status !== "active") leave("Missed call from " + who + "."); }).catch(function () {});
+      }, 2500);
+      sheetCleanup = function () { clearInterval(timer); incomingShown = 0; };
+    });
+  }
   function loadHistory() {
     api("/ride/history").then(function (r) {
       if (r.status !== 200 || !r.body || r.body.status === false) return;
@@ -2062,7 +2278,7 @@
       if (trip) $("mapHint").hidden = true; else updateMapHint();
       if (!trip) { if (prev) tripEnded(prev); return; }
       if (!prev || prev.id !== trip.id) closeTripSheet();
-      renderTrip(trip); drawTripMap(trip);
+      renderTrip(trip); drawTripMap(trip); pollTripExtras(trip);
       var st = String(trip.status).replace(/_/g, " ");
       $("currentRideDetails").textContent = "Trip #" + trip.id + " · " + st + " · " + (trip.pickup && trip.pickup.address || "Pickup") + " → " + (trip.dropoff && trip.dropoff.address || "Destination") + " · " + money(trip.fare, trip.currency);
       $("cancelRide").hidden = ["searching", "accepted", "arrived"].indexOf(trip.status) < 0;

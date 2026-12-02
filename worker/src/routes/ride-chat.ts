@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { withDb } from "../db";
-import { requireAuth } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { guard, audit } from "../lib/permissions";
 import { readBody, validationFailed } from "../lib/legacy";
 import { pushLater } from "../lib/push";
@@ -15,7 +15,7 @@ import { MAX_AUDIO_BYTES, audioToken, audioTokenValid, chatRide, chatSettings, m
  */
 export const rideChatRoutes = new Hono<AppEnv>();
 type C = Context<AppEnv>;
-const mw = [withDb, requireAuth] as const;
+const mw = [withDb, requireWebOrBearer] as const;
 
 const rideIdOf = (c: C) => {
   const id = Number(c.req.param("id"));

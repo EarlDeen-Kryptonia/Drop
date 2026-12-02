@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { withDb } from "../db";
-import { requireAuth } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { guard, audit } from "../lib/permissions";
 import { readBody, validationFailed } from "../lib/legacy";
 import { pushLater } from "../lib/push";
@@ -17,7 +17,7 @@ import { callSettings, callView, joinInfo, newRoom, pickProvider, readyProviders
  */
 export const rideCallRoutes = new Hono<AppEnv>();
 type C = Context<AppEnv>;
-const mw = [withDb, requireAuth] as const;
+const mw = [withDb, requireWebOrBearer] as const;
 const TOKEN_SECONDS = 15 * 60;
 
 const fail = (c: C, status: 400 | 403 | 404 | 409 | 429 | 503, code: string, message: string) => c.json({ status: false, code, message }, status);
