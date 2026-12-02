@@ -1276,7 +1276,9 @@
   }
   function fitRoute() {
     // Show the whole trip as soon as there are two points.
-    var pts = [pickupPoint].concat(routeStops.map(function (st) { return st.point; })).concat([dropoffPoint]).filter(Boolean);
+    fitTo([pickupPoint].concat(routeStops.map(function (st) { return st.point; })).concat([dropoffPoint]).filter(Boolean));
+  }
+  function fitTo(pts) {
     if (!rideMap || pts.length < 2) return;
     try {
       if (mapProvider === "mapbox" && window.mapboxgl) {
@@ -1290,6 +1292,7 @@
   }
   var PIN_LABEL = "Pinned on map";
   function mapPick(which, latlng) {
+    if (activeTrip) return;
     var stop = String(which).indexOf("stop:") === 0 ? routeStops[Number(String(which).split(":")[1])] : null;
     if (stop && !stop.address) stop.address = PIN_LABEL;
     setPoint(which, latlng);
@@ -1304,6 +1307,7 @@
     if (radio) radio.checked = true;
   }
   function updateMapHint() {
+    if (activeTrip) { $("mapHint").hidden = true; return; }
     var t = document.querySelector('input[name="mapTarget"]:checked');
     var v = t ? t.value : "pickup";
     var label = v === "pickup" ? "your pickup" : v === "dropoff" ? "your destination" : "Stop " + (Number(v.split(":")[1]) + 1);
@@ -1515,7 +1519,7 @@
       initRideMap();
       loadRouteStopSettings();
       loadPassengerData();
-      if (!passengerPollTimer) passengerPollTimer = setInterval(loadCurrentRide, 12000);
+      if (!passengerPollTimer) passengerPollTimer = setInterval(loadCurrentRide, tripPollMs);
     } else {
       if (passengerPollTimer) clearInterval(passengerPollTimer);
       passengerPollTimer = null;
@@ -1526,51 +1530,227 @@
     }
     activateAppScreen((window.location.hash || "#home").slice(1));
   }
-  function loadPassengerData() {
-    loadCurrentRide();
+  // ===== Live trip (stage 2): tracking, pickup code, cancel, rate, receipt =====
+  var activeTrip = null, tripPollMs = 12000, tripMarkers = [], tripFitKey = "";
+  var TRIP_COPY = {
+    searching: ["Finding your driver…", "Hang tight. We are matching you with a nearby driver."],
+    accepted: ["Your driver is on the way", "Share the pickup code when you meet."],
+    arrived: ["Your driver has arrived", "Give the pickup code to your driver to start."],
+    in_progress: ["Heading to your destination", "Sit back and enjoy the ride."]
+  };
+  function ratedIds() { try { return JSON.parse(localStorage.getItem("drop_rated_rides") || "[]"); } catch (_) { return []; } }
+  function markRated(id) { try { var a = ratedIds(); if (a.indexOf(id) < 0) a.push(id); localStorage.setItem("drop_rated_rides", JSON.stringify(a.slice(-50))); } catch (_) {} }
+  function setPassengerPoll(ms) {
+    if (!passengerPollTimer || ms === tripPollMs) return;
+    clearInterval(passengerPollTimer); tripPollMs = ms;
+    passengerPollTimer = setInterval(loadCurrentRide, ms);
+  }
+  function setTripMessage(text, kind) { setMsg($("tripMsg"), text, kind); }
+  function openTripSheet(build) {
+    var host = $("tripSheetBody"); clear(host); build(host);
+    $("tripSheet").hidden = false; document.body.classList.add("sheet-open");
+    var f = host.querySelector("button:not([disabled]),textarea"); if (f) f.focus();
+  }
+  function closeTripSheet() { $("tripSheet").hidden = true; document.body.classList.remove("sheet-open"); }
+  function sheetTitle(text) { var h = el("h2", "pax-title", text); h.id = "tripSheetTitle"; return h; }
+  $("tripSheet").addEventListener("click", function (e) { if (e.target === $("tripSheet")) closeTripSheet(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("tripSheet").hidden) closeTripSheet(); });
+
+  function etaText(trip) {
+    var e = trip.eta; if (!e || !Number.isFinite(Number(e.minutes))) return "";
+    var m = Number(e.minutes);
+    var t = m <= 0 ? "Arriving now" : m + " min " + (e.target === "pickup" ? "away" : "to destination");
+    return t + (e.stale ? " · location updating" : "");
+  }
+  function initials(name) { return String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0].toUpperCase(); }).join("") || "?"; }
+  function routeRow(kind, text, extra) {
+    var row = el("div", "trip-stop trip-stop-" + kind);
+    row.append(el("span", "pax-dot pax-dot-" + (kind === "pickup" ? "pickup" : "dropoff")), el("span", "trip-stop-text", text));
+    if (extra) row.append(el("span", "trip-stop-state", extra));
+    return row;
+  }
+  function renderTrip(trip) {
+    var body = $("tripBody"); clear(body);
+    var st = String(trip.status), copy = TRIP_COPY[st] || [String(st).replace(/_/g, " "), ""];
+    body.append(el("h2", "pax-title", copy[0]));
+    var sub = etaText(trip) || copy[1];
+    if (sub) body.append(el("p", "trip-sub", sub));
+    if (st === "searching") body.append(el("div", "trip-pulse"));
+    if (trip.driver) {
+      var d = trip.driver, card = el("div", "trip-driver"), av;
+      if (d.profile_image) { av = el("img", "trip-avatar"); av.src = d.profile_image; av.alt = ""; av.onerror = function () { var f = el("span", "trip-avatar trip-avatar-i", initials(d.name)); av.replaceWith(f); }; }
+      else av = el("span", "trip-avatar trip-avatar-i", initials(d.name));
+      var info = el("div", "trip-driver-info"), v = d.vehicle || {};
+      info.append(el("strong", "", d.name || "Your driver"), el("span", "muted small", [v.colour, v.make, v.model].filter(Boolean).join(" ")));
+      card.append(av, info);
+      if (v.plate) card.append(el("span", "trip-plate", v.plate));
+      body.append(card);
+    }
+    var pc = trip.pickup_code;
+    if (pc && (st === "accepted" || st === "arrived")) {
+      var box = el("div", "trip-code");
+      if (pc.verified) box.append(el("p", "trip-code-ok", "✓ Pickup code confirmed"));
+      else if (pc.code) {
+        box.append(el("p", "trip-code-label", "Your pickup code"));
+        var digits = el("div", "trip-code-digits"); digits.setAttribute("aria-label", "Pickup code " + String(pc.code).split("").join(" "));
+        String(pc.code).split("").forEach(function (ch) { digits.append(el("span", "", ch)); });
+        box.append(digits, el("p", "muted small", "Only share it with your driver."));
+      }
+      if (box.firstChild) body.append(box);
+    }
+    var route = el("div", "trip-route");
+    route.append(routeRow("pickup", trip.pickup && trip.pickup.address || "Pickup"));
+    (trip.stops || []).forEach(function (s) { route.append(routeRow("stop", s.address || "Stop", s.status && s.status !== "pending" ? String(s.status).replace(/_/g, " ") : "")); });
+    route.append(routeRow("dropoff", trip.dropoff && trip.dropoff.address || "Destination"));
+    body.append(route);
+    var fare = el("div", "trip-fare");
+    fare.append(el("span", "", (trip.service && trip.service.name || "Ride") + " · " + String(trip.payment_method || "cash")), el("strong", "", money(trip.fare, trip.currency)));
+    body.append(fare);
+    if (["searching", "accepted", "arrived"].indexOf(st) >= 0) {
+      var cancel = el("button", "ghost trip-cancel", "Cancel ride"); cancel.type = "button";
+      cancel.addEventListener("click", confirmCancel); body.append(cancel);
+    }
+  }
+  function confirmCancel() {
+    var trip = activeTrip; if (!trip) return;
+    openTripSheet(function (h) {
+      h.append(sheetTitle("Cancel this ride?"));
+      h.append(el("p", "muted", trip.status === "searching" ? "We will stop looking for a driver. There is no charge." : "Your driver is already on the way. A cancellation fee may apply."));
+      var row = el("div", "sheet-actions");
+      var keep = el("button", "ghost", "Keep ride"); keep.type = "button"; keep.addEventListener("click", closeTripSheet);
+      var go = el("button", "primary", "Yes, cancel"); go.type = "button";
+      go.addEventListener("click", function () {
+        go.disabled = true;
+        api("/ride/cancel", { method: "POST", body: JSON.stringify({ reason: "Cancelled by passenger" }) }).then(function (r) {
+          if (!r.body || r.body.status !== true) throw new Error(r.body && r.body.message || "Could not cancel this ride.");
+          closeTripSheet();
+          var fee = Number(r.body.cancellation_fee || 0);
+          setPassengerMessage(fee > 0 ? "Ride cancelled. A fee of " + money(fee, trip.currency) + " was charged." : "Ride cancelled.", "ok");
+          loadCurrentRide(); loadHistory();
+        }).catch(function (e) { go.disabled = false; closeTripSheet(); setTripMessage(e.message, "err"); });
+      });
+      row.append(keep, go); h.append(row);
+    });
+  }
+  function clearTripMarkers() { tripMarkers.forEach(removeMapMarker); tripMarkers = []; }
+  function drawTripMap(trip) {
+    if (!rideMap) return;
+    var pts = [];
+    if (!pickupMarker && trip.pickup && trip.pickup.lat != null) { var a = createMapMarker({ lat: Number(trip.pickup.lat), lng: Number(trip.pickup.lng) }, "pickup"); if (a) tripMarkers.push(a); }
+    if (!dropoffMarker && trip.dropoff && trip.dropoff.lat != null) { var b = createMapMarker({ lat: Number(trip.dropoff.lat), lng: Number(trip.dropoff.lng) }, "dropoff"); if (b) tripMarkers.push(b); }
+    if (trip.pickup && trip.pickup.lat != null) pts.push({ lat: Number(trip.pickup.lat), lng: Number(trip.pickup.lng) });
+    if (trip.dropoff && trip.dropoff.lat != null) pts.push({ lat: Number(trip.dropoff.lat), lng: Number(trip.dropoff.lng) });
+    var loc = trip.driver && trip.driver.location;
+    if (loc && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lng))) {
+      var ll = { lat: Number(loc.lat), lng: Number(loc.lng) }, icon = mapConfig && mapConfig.vehicle_icons && trip.service && mapConfig.vehicle_icons[trip.service.map_icon];
+      if (driverMarker) moveMapMarker(driverMarker, ll); else driverMarker = createMapMarker(ll, "driver", icon);
+      pts.push(ll);
+    } else if (driverMarker) { removeMapMarker(driverMarker); driverMarker = null; }
+    var key = trip.id + ":" + trip.status;
+    if (key !== tripFitKey) { tripFitKey = key; fitTo(pts.filter(function (p) { return Number.isFinite(p.lat) && Number.isFinite(p.lng); })); }
+  }
+  function resetBooking() {
+    try {
+      clearAddressPoint("pickup"); clearAddressPoint("dropoff");
+      routeStops.forEach(function (s) { if (s.marker) removeMapMarker(s.marker); });
+      routeStops.length = 0; renderRouteStops();
+      $("pickupAddress").value = ""; $("dropoffAddress").value = ""; $("pickupAddress").dataset.selectedAddress = ""; $("dropoffAddress").dataset.selectedAddress = "";
+      $("fareOptions").innerHTML = ""; $("paxSummary").hidden = true; $("requestRideWrap").hidden = true;
+      selectMapTarget("pickup"); updateMapHint();
+    } catch (_) {}
+  }
+  function tripEnded(prev) {
+    clearTripMarkers(); if (driverMarker) { removeMapMarker(driverMarker); driverMarker = null; } tripFitKey = "";
+    resetBooking(); loadHistory();
+    api("/ride/history").then(function (r) {
+      var rows = r.body && r.body.data || [], t = rows.filter(function (x) { return Number(x.id) === Number(prev.id); })[0];
+      if (!t) return;
+      if (t.status === "completed") { if (ratedIds().indexOf(Number(t.id)) < 0) showRating(Number(t.id), t); else showReceipt(Number(t.id)); }
+      else setPassengerMessage("Your trip was " + t.status + ".", "err");
+    }).catch(function () {});
+  }
+  function showRating(rideId, info) {
+    openTripSheet(function (h) {
+      var chosen = 0;
+      h.append(sheetTitle("How was your ride?"));
+      var who = info && info.driver && info.driver.name; if (who) h.append(el("p", "muted", "Rate your trip with " + who + "."));
+      var stars = el("div", "rate-stars"); stars.setAttribute("role", "radiogroup"); stars.setAttribute("aria-label", "Rating");
+      var btns = [1, 2, 3, 4, 5].map(function (n) {
+        var b = el("button", "rate-star", "★"); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", "false"); b.setAttribute("aria-label", n + (n === 1 ? " star" : " stars"));
+        b.addEventListener("click", function () { chosen = n; btns.forEach(function (x, i) { x.classList.toggle("on", i < n); x.setAttribute("aria-checked", String(i + 1 === n)); }); send.disabled = false; });
+        stars.append(b); return b;
+      });
+      var comment = el("textarea", "rate-comment"); comment.maxLength = 500; comment.rows = 3; comment.placeholder = "Add a comment (optional)"; comment.setAttribute("aria-label", "Comment");
+      var msg = el("p", "msg"); msg.setAttribute("aria-live", "polite");
+      var row = el("div", "sheet-actions");
+      var skip = el("button", "ghost", "Skip"); skip.type = "button"; skip.addEventListener("click", function () { markRated(rideId); showReceipt(rideId); });
+      var send = el("button", "primary", "Submit"); send.type = "button"; send.disabled = true;
+      send.addEventListener("click", function () {
+        send.disabled = true;
+        api("/ride/rating", { method: "POST", body: JSON.stringify({ ride_request_id: rideId, rating: chosen, comment: comment.value.trim() }) }).then(function (r) {
+          if (!r.body || r.body.status !== true) throw new Error(r.body && r.body.message || "Could not send your rating.");
+          markRated(rideId); showReceipt(rideId);
+        }).catch(function (e) { send.disabled = false; setMsg(msg, e.message, "err"); });
+      });
+      row.append(skip, send); h.append(stars, comment, msg, row);
+    });
+  }
+  function showReceipt(rideId) {
+    api("/ride/" + rideId + "/receipt").then(function (r) {
+      if (!r.body || r.body.status !== true) throw new Error(r.body && r.body.message || "No receipt for this trip yet.");
+      var x = r.body.data, cur = x.currency;
+      openTripSheet(function (h) {
+        h.append(sheetTitle("Trip receipt"));
+        h.append(el("p", "muted small", (x.number || "") + (x.issued_at ? " · " + new Date(x.issued_at).toLocaleString() : "")));
+        var route = el("div", "trip-route"); route.append(routeRow("pickup", x.pickup || "Pickup"), routeRow("dropoff", x.dropoff || "Destination")); h.append(route);
+        var lines = el("div", "receipt-lines");
+        (x.lines || []).forEach(function (l) { var row = el("div", "receipt-line"); row.append(el("span", "", l.label), el("span", "", money(l.amount, cur))); lines.append(row); });
+        var tot = el("div", "receipt-line receipt-total"); tot.append(el("strong", "", "Total"), el("strong", "", money(x.total, cur))); lines.append(tot);
+        h.append(lines);
+        if (x.paid_with) h.append(el("p", "muted small", "Paid with " + x.paid_with));
+        if (x.driver) h.append(el("p", "muted small", "Driver: " + x.driver.name + (x.driver.vehicle ? " · " + x.driver.vehicle : "") + (x.driver.plate ? " · " + x.driver.plate : "")));
+        var row = el("div", "sheet-actions");
+        if (x.driver && ratedIds().indexOf(Number(rideId)) < 0) { var rate = el("button", "ghost", "Rate this trip"); rate.type = "button"; rate.addEventListener("click", function () { showRating(Number(rideId), { driver: x.driver }); }); row.append(rate); }
+        var done = el("button", "primary", "Done"); done.type = "button"; done.addEventListener("click", closeTripSheet); row.append(done); h.append(row);
+      });
+    }).catch(function (e) { setPassengerMessage(e.message, "err"); });
+  }
+  function loadHistory() {
     api("/ride/history").then(function (r) {
       if (r.status !== 200 || !r.body || r.body.status === false) return;
-      var rows = r.body.data || [];
-      $("rideHistory").innerHTML = "";
-      if (!rows.length) { $("rideHistory").textContent = "No completed trips yet."; return; }
+      var rows = r.body.data || [], host = $("rideHistory");
+      host.innerHTML = "";
+      if (!rows.length) { host.textContent = "No completed trips yet."; return; }
       rows.slice(0, 10).forEach(function (trip) {
         var item = document.createElement("article"); item.className = "history-item";
         var title = document.createElement("strong"); title.textContent = "Trip #" + trip.id + " · " + String(trip.status || "").replace(/_/g, " ");
         var detail = document.createElement("p"); detail.textContent = (trip.pickup && trip.pickup.address || "Pickup") + " → " + (trip.dropoff && trip.dropoff.address || "Destination");
         var fare = document.createElement("span"); fare.textContent = money(trip.fare, trip.currency);
-        item.append(title, detail, fare); $("rideHistory").appendChild(item);
+        item.append(title, detail, fare);
+        if (trip.status === "completed") {
+          item.classList.add("is-link"); item.tabIndex = 0; item.setAttribute("role", "button"); item.setAttribute("aria-label", "View receipt for trip " + trip.id);
+          item.addEventListener("click", function () { showReceipt(Number(trip.id)); });
+          item.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showReceipt(Number(trip.id)); } });
+        }
+        host.appendChild(item);
       });
     }).catch(function () {});
   }
+  function loadPassengerData() { loadCurrentRide(); loadHistory(); }
   function loadCurrentRide() {
     api("/ride/current").then(function (r) {
       if (r.status !== 200) return;
-      var trip = r.body && r.body.data;
-      $("currentRide").hidden = !trip;
-      if (!trip) {
-        if (driverMarker) removeMapMarker(driverMarker);
-        driverMarker = null;
-        return;
-      }
-      var stopSummary = (trip.stops || []).map(function (stop, i) { return "Stop " + (i + 1) + ": " + (stop.address || "Location") + " (" + String(stop.status || "pending") + ")"; }).join(" → ");
-      var summary = "Trip #" + trip.id + " · " + String(trip.status).replace(/_/g, " ") +
-        " · " + (trip.pickup && trip.pickup.address || "Pickup") + (stopSummary ? " → " + stopSummary : "") + " → " + (trip.dropoff && trip.dropoff.address || "Destination") +
-        " · " + money(trip.fare, trip.currency);
-      if (trip.driver) {
-        summary += " · Driver: " + (trip.driver.name || "Assigned");
-        if (trip.driver.vehicle) summary += " · Vehicle: " + [trip.driver.vehicle.colour, trip.driver.vehicle.make, trip.driver.vehicle.model, trip.driver.vehicle.plate].filter(Boolean).join(" ");
-        if (trip.driver.contact_number) summary += " · Contact: " + trip.driver.contact_number;
-        if (trip.driver.location && rideMap && window.L) {
-          var driverLL = [Number(trip.driver.location.lat), Number(trip.driver.location.lng)];
-          if (driverLL.every(Number.isFinite)) {
-            var driverIcon = mapConfig && mapConfig.vehicle_icons && trip.service && mapConfig.vehicle_icons[trip.service.map_icon];
-            if (driverMarker) moveMapMarker(driverMarker, { lat: driverLL[0], lng: driverLL[1] });
-            else driverMarker = createMapMarker({ lat: driverLL[0], lng: driverLL[1] }, "driver", driverIcon);
-          }
-        }
-      } else if (driverMarker) { removeMapMarker(driverMarker); driverMarker = null; }
-      $("currentRideDetails").textContent = summary;
-      $("cancelRide").hidden = !["searching", "accepted", "arrived"].includes(trip.status);
+      var trip = r.body && r.body.data, prev = activeTrip;
+      activeTrip = trip || null;
+      $("currentRide").hidden = !trip; $("tripPanel").hidden = !trip; $("bookPanel").hidden = !!trip;
+      setPassengerPoll(trip ? 5000 : 12000);
+      if (trip) $("mapHint").hidden = true; else updateMapHint();
+      if (!trip) { if (prev) tripEnded(prev); return; }
+      if (!prev || prev.id !== trip.id) closeTripSheet();
+      renderTrip(trip); drawTripMap(trip);
+      var st = String(trip.status).replace(/_/g, " ");
+      $("currentRideDetails").textContent = "Trip #" + trip.id + " · " + st + " · " + (trip.pickup && trip.pickup.address || "Pickup") + " → " + (trip.dropoff && trip.dropoff.address || "Destination") + " · " + money(trip.fare, trip.currency);
+      $("cancelRide").hidden = ["searching", "accepted", "arrived"].indexOf(trip.status) < 0;
     }).catch(function () {});
   }
   $("addRouteStop").addEventListener("click", function () {
@@ -1682,12 +1862,8 @@
     }).catch(function (e) { setPassengerMessage(e.message, "err"); })
       .finally(function () { btn.disabled = false; });
   });
-  $("cancelRide").addEventListener("click", function () {
-    if (!window.confirm("Cancel this ride request?")) return;
-    api("/ride/cancel", { method: "POST", body: JSON.stringify({ reason: "Cancelled by passenger" }) })
-      .then(function (r) { if (!r.body || r.body.status !== true) throw new Error(r.body && r.body.message || "Could not cancel this ride."); setPassengerMessage("Ride cancelled.", "ok"); loadCurrentRide(); loadPassengerData(); })
-      .catch(function (e) { setPassengerMessage(e.message, "err"); });
-  });
+  $("cancelRide").addEventListener("click", confirmCancel);
+  $("viewLiveTrip").addEventListener("click", function () { activateAppScreen("home"); });
   $("passengerRefresh").addEventListener("click", loadPassengerData);
 
   function loadDriverData() {

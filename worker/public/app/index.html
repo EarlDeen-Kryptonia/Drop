@@ -106,7 +106,7 @@
     <button type="button" id="useMyLocation" class="pax-locate" aria-label="Use my current location" title="Use my current location"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     <p id="mapHint" class="pax-hint" aria-live="polite">Tap the map to set your pickup</p>
   </div>
-  <section class="pax-panel" aria-label="Book a ride">
+  <section id="bookPanel" class="pax-panel" aria-label="Book a ride">
     <div class="pax-grab" aria-hidden="true"></div>
     <h2 class="pax-title">Where to?</h2>
     <div class="pax-route">
@@ -133,10 +133,18 @@
     </div>
     <p id="passengerMsg" class="msg" aria-live="polite"></p>
   </section>
+  <section id="tripPanel" class="pax-panel pax-trip" aria-label="Your trip" hidden>
+    <div class="pax-grab" aria-hidden="true"></div>
+    <div id="tripBody" aria-live="polite"></div>
+    <p id="tripMsg" class="msg" aria-live="polite"></p>
+  </section>
+</div>
+<div id="tripSheet" class="pax-sheet" role="dialog" aria-modal="true" aria-labelledby="tripSheetTitle" hidden>
+  <div class="pax-sheet-card"><div id="tripSheetBody"></div></div>
 </div>
 <div id="passengerTripsScreen" class="app-screen" data-screen-panel="trips" hidden>
   <p><button type="button" id="passengerRefresh" class="ghost">Refresh</button></p>
-  <section id="currentRide" class="current-ride" hidden><h3>Your current trip</h3><div id="currentRideDetails"></div><p><button type="button" id="cancelRide" class="ghost">Cancel ride</button></p></section>
+  <section id="currentRide" class="current-ride" hidden><h3>Your current trip</h3><div id="currentRideDetails"></div><p><button type="button" id="viewLiveTrip" class="primary">View live trip</button> <button type="button" id="cancelRide" class="ghost">Cancel ride</button></p></section>
   <section><h3>Recent trips</h3><div id="rideHistory" class="history-list"><p class="muted small">Your recent trips will appear here.</p></div></section>
 </div>
 <div id="passengerWalletScreen" class="app-screen" data-screen-panel="wallet" hidden><div class="screen-heading"><p class="eyebrow">Passenger</p><h2>Wallet</h2><p class="muted">Your DROP wallet and recent transactions.</p></div><div id="passengerWalletContent" class="screen-content"><p class="muted">Wallet details will load here.</p></div></div>
