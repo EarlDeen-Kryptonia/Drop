@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { withDb } from "../db";
-import { requireAuth } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { guard, audit } from "../lib/permissions";
 import { readBody, validationFailed } from "../lib/legacy";
 import { requireApprovedDriver } from "../lib/roles";
@@ -18,8 +18,8 @@ const driverMode = async (c: C, next: () => Promise<void>) => {
   if (c.get("user").active_mode !== "driver") return c.json({ status: false, code: "not_in_driver_mode", message: "Switch to Driver mode first." }, 409);
   await next();
 };
-const driverMw = [withDb, requireAuth, requireApprovedDriver, driverMode] as const;
-const riderMw = [withDb, requireAuth] as const;
+const driverMw = [withDb, requireWebOrBearer, requireApprovedDriver, driverMode] as const;
+const riderMw = [withDb, requireWebOrBearer] as const;
 
 const money = (n: unknown, currency: unknown) => `${currencyInfo(String(currency ?? "NGN").trim()).symbol}${Number(n).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
 const rideIdOf = (c: C) => {

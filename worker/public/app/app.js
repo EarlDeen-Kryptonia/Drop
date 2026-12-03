@@ -1396,7 +1396,7 @@
       $("driverApp").hidden = true;
     }
     if (screen === "profile") {
-      if (driverMode) renderDriverVehicle();
+      if (driverMode) { renderDriverVehicle(); renderDriverPrefs(); }
       var target = driverMode ? $("driverProfileContent") : $("passengerProfileContent");
       target.innerHTML = "";
       var photoBox = document.createElement("div");
@@ -2057,6 +2057,7 @@
     if (callInfo.can_call && !activeConn && !incomingShown) jobs.push(api("/calls/incoming").then(function (r) {
       var d = r.status === 200 && r.body && r.body.data; if (d && d.id && d.status === "ringing" && !activeConn && !incomingShown) showIncomingCall(d);
     }));
+    jobs.push(api("/ride/extras/pending").then(function (r) { if (r.status === 200 && r.body && r.body.status) renderPaxExtras(r.body); }));
     Promise.all(jobs.map(function (p) { return p.catch(function () {}); })).then(function () { extrasBusy = false; });
   }
   function clock(sec) { sec = Math.max(0, Math.round(Number(sec) || 0)); return Math.floor(sec / 60) + ":" + pad2(sec % 60); }
@@ -2268,7 +2269,7 @@
       $("currentRide").hidden = !trip; $("tripPanel").hidden = !trip; $("bookPanel").hidden = !!trip;
       setPassengerPoll(trip ? 5000 : 12000);
       if (trip) $("mapHint").hidden = true; else updateMapHint();
-      if (!trip) { if (prev) tripEnded(prev); return; }
+      if (!trip) { paxExtrasKey = ""; $("tripExtras").textContent = ""; if (prev) tripEnded(prev); return; }
       if (!prev || prev.id !== trip.id) closeTripSheet();
       renderTrip(trip); drawTripMap(trip); pollTripExtras(trip);
       var st = String(trip.status).replace(/_/g, " ");
@@ -2521,6 +2522,8 @@
     card.appendChild(routeList(a, a.status));
     var nav = el("a", "button-link", a.status === "in_progress" ? "Navigate to next point" : "Navigate to pickup");
     nav.href = mapsUrl(navTarget(a)); nav.target = "_blank"; nav.rel = "noopener"; card.appendChild(nav);
+    var comms = tripActions(driverTripLike(a)); if (comms) card.appendChild(comms);
+    if (a.status === "accepted") { var xslot = el("div", "drv-extras-slot"); card.appendChild(xslot); extrasKey = ""; loadDriverExtras(a, xslot); }
 
     if (a.status === "arrived" && a.pickup_required) {
       card.appendChild(codeForm("Pickup code", "Ask the passenger for the four-digit code shown in their app.", a.pickup_locked, function (code) {
@@ -2603,11 +2606,19 @@
         driverRenderKey = key; box.innerHTML = "";
         if (driverDone) { renderDone(box); return; }
         if (b.code === "not_online") setDriverOnlineUi(false);
+        $("driverBidsSection").hidden = true; driverTick++; if (driverTick % 5 === 1 || force === true) loadDriverScheduled();
         box.appendChild(el("p", "muted", b.message || "Could not load requests."));
         return;
       }
       var active = b.active;
       driverActive = active || null;
+      driverTick++;
+      if (active) {
+        driverComms(active);
+        if (active.status === "accepted") { var xs = box.querySelector(".drv-extras-slot"); if (xs) loadDriverExtras(active, xs); }
+        $("driverBidsSection").hidden = true; $("driverSchedSection").hidden = false;
+      } else { chatUnread = 0; loadDriverBids(); }
+      if (driverTick % 5 === 1 || force === true) loadDriverScheduled();
       if (active) { driverDone = null; setDriverOnlineUi(true); }
       var reqs = active ? [] : (b.requests || []);
       var bids = (b.bids || []).length;
@@ -2626,7 +2637,6 @@
         if (b.preferences && b.preferences.accepts_standard === false) box.appendChild(el("p", "note", "Standard ride requests are switched off in your driver settings, so none are shown here."));
         if (!reqs.length) box.appendChild(el("p", "muted", "You are online. Waiting for nearby ride requests…"));
         reqs.forEach(function (req) { renderRequest(box, req); });
-        if (bids) box.appendChild(el("p", "note", bids + (bids === 1 ? " passenger is" : " passengers are") + " offering their own price. Open the DROP mobile app to answer fare offers."));
       }
       tickDriverTimers();
     }).catch(function (e) { setMsg($("driverMsg"), e.message, "err"); });
@@ -2707,6 +2717,215 @@
       if (b.referral_code) card.appendChild(el("p", "muted small", "Referral code: " + b.referral_code));
       if (b.documents_requested) card.appendChild(el("p", "note", "DROP has asked for " + b.documents_requested + " updated document" + (b.documents_requested === 1 ? "" : "s") + ". Upload them in the mobile app."));
       box.appendChild(card);
+    }).catch(function () {});
+  }
+
+  // ===== Driver stage 2: fare offers, scheduled rides, extra charges, chat/call, preferences =====
+  var driverTick = 0, bidsKey = "", schedKey = "", extrasKey = "", paxExtrasKey = "", commsBusy = false, commsTick = 0, driverPrefsState = null;
+  function whenText(iso) { return new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); }
+  function secLeft(s) { return Date.now() + Math.max(0, Number(s) || 0) * 1000; }
+
+  // ----- Chat and call with the passenger -----
+  function driverTripLike(a) { return { id: a.id, status: a.status, driver: { name: (a.rider && a.rider.first_name) || "your passenger" } }; }
+  function driverComms(a) {
+    if (commsBusy) return; commsBusy = true; commsTick++;
+    var jobs = [], rerender = false;
+    if (!($("tripSheet").hidden) && $("tripSheetBody").querySelector(".chat-list")) { /* the open chat polls itself */ }
+    else jobs.push(api("/ride/" + a.id + "/chat?limit=1").then(function (r) {
+      var d = r.status === 200 && r.body && r.body.data; if (!d) return;
+      var want = !!d.enabled; if (want !== chatEnabled) rerender = true;
+      chatEnabled = want; chatUnread = Number(d.unread || 0); updateChatBadge();
+    }));
+    if (commsTick % 2 === 1) jobs.push(api("/ride/" + a.id + "/call/status").then(function (r) {
+      var d = r.status === 200 && r.body && r.body.data; if (!d) return;
+      var can = !!d.can_call; if (can !== callInfo.can_call) { callInfo.can_call = can; rerender = true; }
+    }));
+    if (callInfo.can_call && !activeConn && !incomingShown) jobs.push(api("/calls/incoming").then(function (r) {
+      var d = r.status === 200 && r.body && r.body.data; if (d && d.id && d.status === "ringing" && !activeConn && !incomingShown) showIncomingCall(d);
+    }));
+    Promise.all(jobs.map(function (p) { return p.catch(function () {}); })).then(function () { commsBusy = false; if (rerender) { driverRenderKey = ""; loadDriverRequests(); } });
+  }
+
+  // ----- Extra charges (toll, parking, waiting) while heading to the pickup -----
+  function loadDriverExtras(a, slot) {
+    api("/driver/rides/" + a.id + "/extras").then(function (r) {
+      var b = r.body || {}; if (r.status !== 200 || !b.status) return;
+      var list = b.data || [], types = b.types || [];
+      var key = a.id + "|" + list.map(function (x) { return x.id + x.status; }).join(",") + "|" + b.can_add + "|" + b.remaining;
+      if (key === extrasKey && slot.childNodes.length) return;
+      if (!list.length && !b.can_add) { slot.textContent = ""; extrasKey = key; return; }
+      extrasKey = key; slot.textContent = "";
+      var box = el("div", "drv-extras"); box.appendChild(el("strong", "", "Extra charges"));
+      list.forEach(function (x) {
+        var row = el("div", "drv-line"); var label = x.label + (x.note ? " (" + x.note + ")" : "");
+        row.append(el("span", "", label + " · " + x.status), el("span", "", dMoney(x.amount, x.currency)));
+        if (x.status === "pending") { var w = el("button", "ghost small", "Withdraw"); w.type = "button"; w.addEventListener("click", function () { stepRequest("/driver/extras/" + x.id + "/cancel").then(function () { extrasKey = ""; loadDriverExtras(a, slot); }); }); row.appendChild(w); }
+        box.appendChild(row);
+        if (x.status === "paid") box.appendChild(el("p", "muted small", x.paid_with === "cash" ? "The passenger will pay this in cash to you." : "Paid from the passenger's wallet."));
+      });
+      if (b.can_add && types.length) {
+        var f = el("form", "drv-extra-form"); f.noValidate = true;
+        var sel = document.createElement("select"); sel.setAttribute("aria-label", "What is it for");
+        types.forEach(function (t) { var o = document.createElement("option"); o.value = t.id; o.textContent = t.name + (t.max_amount ? " (up to " + dMoney(t.max_amount) + ")" : ""); sel.appendChild(o); });
+        var amt = document.createElement("input"); amt.type = "number"; amt.inputMode = "decimal"; amt.min = "0"; amt.step = "any"; amt.placeholder = "Amount"; amt.setAttribute("aria-label", "Amount");
+        var note = document.createElement("input"); note.type = "text"; note.maxLength = 120; note.placeholder = "Note (optional)"; note.setAttribute("aria-label", "Note");
+        var go = el("button", "primary", "Ask passenger to approve"); go.type = "submit";
+        var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+        f.append(sel, amt, note, el("p", "muted small", "You can add up to " + dMoney(b.remaining) + " more on this trip. The passenger approves it in their app first."), go, m);
+        f.addEventListener("submit", function (ev) {
+          ev.preventDefault();
+          var v = Number(amt.value); if (!(v > 0)) { setMsg(m, "Enter the amount.", "err"); return; }
+          go.disabled = true;
+          api("/driver/rides/" + a.id + "/extras", { method: "POST", body: JSON.stringify({ type_id: Number(sel.value), amount: v, note: note.value.trim() || undefined }) }).then(function (x) {
+            go.disabled = false;
+            if (x.status === 201 || (x.body && x.body.status)) { extrasKey = ""; loadDriverExtras(a, slot); } else setMsg(m, dFail(x, "Could not send the request."), "err");
+          }).catch(function () { go.disabled = false; setMsg(m, "Network problem. Try again.", "err"); });
+        });
+        box.appendChild(f);
+      }
+      slot.appendChild(box);
+    }).catch(function () {});
+  }
+
+  // ----- Passenger side: approve or decline an extra charge -----
+  function renderPaxExtras(body) {
+    var box = $("tripExtras"), list = (body && body.data) || [], bal = Number(body && body.wallet_balance || 0);
+    var key = list.map(function (x) { return x.id; }).join(",") + "|" + bal;
+    if (key === paxExtrasKey) return; paxExtrasKey = key; box.textContent = "";
+    list.forEach(function (x) {
+      var card = el("div", "drv-card pax-extra");
+      card.append(el("strong", "", (x.driver_first_name || "Your driver") + " is asking for " + dMoney(x.amount, x.currency)), el("p", "", x.label + (x.note ? " · " + x.note : "")), el("p", "muted small", "Pay now by wallet or cash it to the driver, or decline. Wallet balance: " + dMoney(bal, x.currency)));
+      var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+      var actions = el("div", "driver-actions");
+      var act = function (label, cls, path, payload, disabled) { var b = el("button", cls, label); b.type = "button"; b.disabled = !!disabled; b.addEventListener("click", function () {
+        actions.querySelectorAll("button").forEach(function (z) { z.disabled = true; });
+        api(path, { method: "POST", body: JSON.stringify(payload || {}) }).then(function (r) {
+          if (r.status >= 200 && r.status < 300 && (!r.body || r.body.status !== false)) { paxExtrasKey = ""; pollTick = 0; loadCurrentRide(); api("/ride/extras/pending").then(function (q) { renderPaxExtras(q.body); }); }
+          else { setMsg(m, dFail(r, "That did not go through."), "err"); actions.querySelectorAll("button").forEach(function (z) { z.disabled = false; }); }
+        }).catch(function () { setMsg(m, "Network problem. Try again.", "err"); actions.querySelectorAll("button").forEach(function (z) { z.disabled = false; }); });
+      }); actions.appendChild(b); };
+      act("Pay from wallet", "primary", "/ride/extras/" + x.id + "/pay", { method: "wallet" }, bal < x.amount);
+      act("Pay cash to driver", "ghost", "/ride/extras/" + x.id + "/pay", { method: "cash" });
+      act("Decline", "ghost", "/ride/extras/" + x.id + "/decline");
+      card.append(actions, m); box.appendChild(card);
+    });
+  }
+
+  // ----- Fare offers (passenger bids) -----
+  function loadDriverBids() {
+    return api("/driver/bids").then(function (r) {
+      var sec = $("driverBidsSection"), box = $("driverBids"), b = r.body || {};
+      if (r.status !== 200 || !b.status) { sec.hidden = true; return; }
+      driverPrefsState = b.preferences || driverPrefsState;
+      var avail = b.preferences && b.preferences.bidding_available;
+      if (!avail) { sec.hidden = true; return; }
+      sec.hidden = false; renderBids(box, b.bids || [], b.preferences);
+    }).catch(function () {});
+  }
+  function renderBids(box, bids, prefs) {
+    var key = bids.map(function (x) { return x.id + ":" + (x.thread ? x.thread.status + x.thread.amount : "-"); }).join(",") + "|" + (prefs && prefs.accepts_bids);
+    if (key === bidsKey) return; bidsKey = key; box.textContent = "";
+    if (prefs && !prefs.accepts_bids) { box.appendChild(el("p", "note", "Passenger fare offers are off. Turn them on in Profile to see offers near you.")); return; }
+    if (!bids.length) { box.appendChild(el("p", "muted small", "No fare offers near you right now.")); return; }
+    bids.forEach(function (x) {
+      var th = x.thread, amount = th ? th.amount : x.offer_fare, card = el("article", "drv-card drv-req");
+      var top = el("div", "drv-req-top"); top.append(el("strong", "drv-fare", dMoney(amount, x.currency)), el("span", "drv-timer", ""));
+      top.lastChild.dataset.expires = secLeft(th ? th.seconds_left : x.seconds_left);
+      card.appendChild(top);
+      card.appendChild(el("p", "muted small", (th ? "Current price. " : "Passenger offers this price. ") + "You earn " + dMoney(x.earning, x.currency) + " after " + dMoney(x.commission, x.currency) + " commission · " + (x.payment_method === "wallet" ? "Paid from wallet" : "Pay " + x.payment_method) + " · Regular fare " + dMoney(x.estimate_fare, x.currency)));
+      card.appendChild(el("p", "muted small", x.pickup_distance_km + " km to pickup · " + Number(x.distance).toFixed(1) + " " + (x.distance_unit || "km") + " trip · " + (x.rider && x.rider.first_name || "Passenger") + (x.rider && x.rider.completed_trips ? " (" + x.rider.completed_trips + " trips)" : "")));
+      card.appendChild(routeList({ pickup: x.pickup, dropoff: x.dropoff, stops: (x.stops || []).map(function (s, i) { return { sequence: i + 1, address: s.address, status: "pending" }; }) }, "searching"));
+      var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+      var actions = el("div", "driver-actions"), post = function (path, payload) {
+        actions.querySelectorAll("button").forEach(function (z) { z.disabled = true; });
+        return api(path, { method: "POST", body: JSON.stringify(payload || {}) }).then(function (r) {
+          if (r.status >= 200 && r.status < 300 && r.body && r.body.status !== false) { bidsKey = ""; renderBids(box, r.body.bids || [], driverPrefsState); loadDriverBids(); }
+          else { setMsg(m, dFail(r, "That did not go through."), "err"); actions.querySelectorAll("button").forEach(function (z) { z.disabled = false; }); }
+        }).catch(function () { setMsg(m, "Network problem. Try again.", "err"); actions.querySelectorAll("button").forEach(function (z) { z.disabled = false; }); });
+      };
+      var add = function (label, cls, fn) { var b = el("button", cls, label); b.type = "button"; b.addEventListener("click", fn); actions.appendChild(b); return b; };
+      var waiting = th && !th.my_turn;
+      if (waiting) card.appendChild(el("p", "note", th.status === "counteroffered" ? "You asked for " + dMoney(th.amount, x.currency) + ". Waiting for the passenger…" : "You accepted. Waiting for the passenger to choose a driver…"));
+      else add("Accept " + dMoney(amount, x.currency), "primary", function () { post("/driver/bids/" + x.id + "/accept"); });
+      if (!waiting && x.can_counter !== false && (x.can_counter || (th && th.can_counter))) {
+        var cf = el("form", "drv-code"); cf.hidden = true; cf.noValidate = true;
+        var ci = document.createElement("input"); ci.type = "number"; ci.inputMode = "decimal"; ci.min = x.limits.min; ci.max = x.limits.max; ci.step = "any"; ci.placeholder = dMoney(x.limits.min, x.currency) + " to " + dMoney(x.limits.max, x.currency); ci.setAttribute("aria-label", "Your price");
+        var cb = el("button", "primary", "Send"); cb.type = "submit"; var row = el("div", "drv-code-row"); row.append(ci, cb);
+        cf.append(el("strong", "", "Your price"), row);
+        cf.addEventListener("submit", function (ev) { ev.preventDefault(); var v = Number(ci.value); if (!(v > 0)) { setMsg(m, "Enter your price.", "err"); return; } post("/driver/bids/" + x.id + "/counter", { amount: v }); });
+        add("Counter", "ghost", function () { cf.hidden = !cf.hidden; if (!cf.hidden) ci.focus(); });
+        card.appendChild(cf);
+      }
+      add(waiting ? "Withdraw" : "Decline", "ghost", function () { post("/driver/bids/" + x.id + "/decline"); });
+      card.append(actions, m); box.appendChild(card);
+    });
+    tickDriverTimers();
+  }
+
+  // ----- Scheduled rides -----
+  function loadDriverScheduled() {
+    return api("/driver/scheduled").then(function (r) {
+      var sec = $("driverSchedSection"), box = $("driverScheduled"), b = r.body || {};
+      if (r.status !== 200 || !b.status) { sec.hidden = true; return; }
+      var list = b.data || [], lead = b.settings && b.settings.lead_minutes;
+      var key = list.map(function (x) { return x.id + (x.mine ? "m" : "a") + x.can_release; }).join(",");
+      sec.hidden = false;
+      if (key === schedKey) return; schedKey = key; box.textContent = "";
+      var mine = list.filter(function (x) { return x.mine; }), open = list.filter(function (x) { return !x.mine; });
+      var group = function (title, items, empty) {
+        box.appendChild(el("h4", "drv-sub", title));
+        if (!items.length) box.appendChild(el("p", "muted small", empty));
+        items.forEach(function (x) { box.appendChild(schedCard(x, lead)); });
+      };
+      group("Yours", mine, "You have not claimed any scheduled rides.");
+      group("Available to claim", open, "No scheduled rides for your ride type right now.");
+    }).catch(function () {});
+  }
+  function schedCard(x, lead) {
+    var card = el("article", "drv-card"), top = el("div", "drv-req-top");
+    top.append(el("strong", "", whenText(x.scheduled_at)), el("strong", "drv-fare", dMoney(x.fare, { code: x.currency })));
+    card.appendChild(top);
+    var meta = [x.service, (x.rider || "Passenger"), Number(x.distance).toFixed(1) + " " + (x.distance_unit || "km"), x.duration_minutes ? x.duration_minutes + " min" : null, x.stops ? x.stops + (x.stops === 1 ? " stop" : " stops") : null, x.payment_method === "wallet" ? "Paid from wallet" : "Pay " + x.payment_method].filter(Boolean);
+    card.appendChild(el("p", "muted small", meta.join(" · ")));
+    card.appendChild(routeList({ pickup: { address: x.pickup }, dropoff: { address: x.dropoff }, stops: [] }, "searching"));
+    var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite"); var actions = el("div", "driver-actions");
+    var act = function (label, cls, path, ask) { var b = el("button", cls, label); b.type = "button"; b.addEventListener("click", function () {
+      if (ask && !window.confirm(ask)) return; b.disabled = true;
+      api(path, { method: "POST", body: "{}" }).then(function (r) {
+        if (r.status >= 200 && r.status < 300 && (!r.body || r.body.status !== false)) { schedKey = ""; loadDriverScheduled(); } else { setMsg(m, dFail(r, "That did not go through."), "err"); b.disabled = false; }
+      }).catch(function () { setMsg(m, "Network problem. Try again.", "err"); b.disabled = false; });
+    }); actions.appendChild(b); };
+    if (!x.mine) act("Claim this ride", "primary", "/driver/scheduled/" + x.id + "/claim", "Claim this ride for " + whenText(x.scheduled_at) + "? You are expected to be there on time.");
+    else if (x.can_release) act("Release", "ghost", "/driver/scheduled/" + x.id + "/release", "Release this ride? It goes back to other drivers.");
+    else card.appendChild(el("p", "note", "It is too close to pickup to release. The ride starts on its own when it is time."));
+    if (!x.mine && lead) card.appendChild(el("p", "muted small", "Claims close " + lead + " minutes before pickup."));
+    card.append(actions, m); return card;
+  }
+
+  // ----- Ride preferences (Profile) -----
+  function renderDriverPrefs() {
+    var box = $("driverPrefs"); if (!box) return; box.textContent = "";
+    api("/driver/preferences").then(function (r) {
+      var p = r.body && r.body.data; if (r.status !== 200 || !p) return;
+      driverPrefsState = p;
+      var card = el("article", "history-item"); card.appendChild(el("strong", "", "Ride requests"));
+      var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+      var row = function (label, hint, key) {
+        var l = el("label", "drv-toggle"), c = document.createElement("input"); c.type = "checkbox"; c.checked = !!p[key];
+        var t = el("span", "", ""); t.append(el("strong", "", label), el("small", "", hint)); l.append(c, t);
+        c.addEventListener("change", function () {
+          var body = {}; body[key] = c.checked; c.disabled = true;
+          api("/driver/preferences", { method: "PUT", body: JSON.stringify(body) }).then(function (x) {
+            c.disabled = false;
+            if (x.status === 200 && x.body && x.body.data) { p = x.body.data; driverPrefsState = p; bidsKey = ""; setMsg(m, "Saved.", "ok"); loadDriverBids(); }
+            else { c.checked = !c.checked; setMsg(m, dFail(x, "Could not save."), "err"); }
+          }).catch(function () { c.disabled = false; c.checked = !c.checked; setMsg(m, "Network problem.", "err"); });
+        });
+        card.appendChild(l);
+      };
+      row("Standard ride requests", "Passengers who pay the normal fare.", "accepts_standard");
+      if (p.bidding_available) row("Passenger fare offers", "Passengers who propose their own price. You can accept, counter or decline.", "accepts_bids");
+      card.appendChild(m); box.appendChild(card);
     }).catch(function () {});
   }
 
