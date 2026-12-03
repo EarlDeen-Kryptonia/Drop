@@ -19,6 +19,7 @@ import { checkCourierLimits, courierInput, courierSettings, createCourierOrder, 
 import { AIRPORT_COLS, AIRPORT_JOIN, airportFare, airportView, pickPriceRule } from "../lib/airports";
 import { loadFlightConfig, validateFlight } from "../lib/airport-flight";
 import { computeFare } from "../lib/fare";
+import { scheduledRules, pickScheduledRule, applyScheduledFee } from "../lib/scheduled-pricing";
 import { getSetting } from "../lib/driver-application";
 import { chargeCancellationFee } from "../lib/ride-settlement";
 import { pushLater, pushNearbyDrivers, pushRideEvent } from "../lib/push";
@@ -221,7 +222,7 @@ rideRoutes.post("/ride/request", ...mw, async (c) => {
   const svc = (await db.query("select base_fare, minimum_fare, minimum_distance, per_distance, per_minute_drive from app.services where id = $1", [type.id])).rows[0];
   const fare = q.airport
     ? airportFare(svc, q.distance, q.route.duration_minutes, optionsTotal, pickPriceRule(q.airport.rules, type.id, q.airport.direction), q.airport.airport.default_surcharge)
-    : computeFare(svc, q.distance, q.route.duration_minutes, optionsTotal);
+    : applyScheduledFee(computeFare(svc, q.distance, q.route.duration_minutes, optionsTotal), sched ? pickScheduledRule(await scheduledRules(db, q.region.id), type.id) : null);
 
   if (p.data.payment_method === "wallet") {
     if ((await userCurrency(db, me.id)) !== q.region.currency) return c.json({ status: false, code: "wallet_currency", message: `Your wallet is in ${await userCurrency(db, me.id)}, but this ride is priced in ${q.region.currency}. Choose cash.` }, 422);

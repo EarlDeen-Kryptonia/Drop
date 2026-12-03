@@ -2363,6 +2363,8 @@
         var eta = type.pickup_eta_minutes != null ? type.pickup_eta_minutes + " min away" : (type.drivers_nearby ? type.drivers_nearby + " nearby" : "No drivers nearby yet");
         sub.textContent = eta + " \u00B7 " + type.capacity + " seats";
         body.append(name, sub);
+        var sf = type.fare_breakdown && Number(type.fare_breakdown.scheduled_fee);
+        if (sf) { var sl = document.createElement("small"); sl.className = "pax-ride-sched"; sl.textContent = (sf > 0 ? "Includes scheduled booking +" : "Includes scheduled booking discount ") + money(Math.abs(sf), r.body.currency); body.appendChild(sl); }
         var price = document.createElement("span"); price.className = "pax-ride-price"; price.textContent = money(type.fare, r.body.currency);
         card.append(icon, body, price);
         card.addEventListener("click", function () { selectRideType(type, card); });

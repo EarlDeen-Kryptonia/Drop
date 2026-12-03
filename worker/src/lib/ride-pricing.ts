@@ -1,5 +1,6 @@
 import type { Client } from "pg";
 import type { Bindings } from "../env";
+import { scheduledRules, pickScheduledRule, applyScheduledFee } from "./scheduled-pricing";
 import { computeFare, type FareBreakdown } from "./fare";
 import { MILE_PER_KM, routeBetween, type LatLng, type Route } from "./routing";
 import { iconKeyFor } from "../routes/map-icons";
@@ -120,10 +121,11 @@ export async function quoteRide(db: Client, env: Bindings, pickup: LatLng, dropo
     price: Number(o.price),
   }));
 
+  const schedRules = schedule && !airportCtx ? await scheduledRules(db, Number(region.id)) : [];
   const ride_types: RideTypeQuote[] = services.map((s) => {
     const breakdown = airportCtx
       ? airportFare(s, distance, route.duration_minutes, 0, pickPriceRule(airportCtx.rules, Number(s.id), airportCtx.direction), airportCtx.airport.default_surcharge)
-      : computeFare(s, distance, route.duration_minutes);
+      : applyScheduledFee(computeFare(s, distance, route.duration_minutes), pickScheduledRule(schedRules, Number(s.id)));
     const nb = nearBy.get(Number(s.id));
     return {
       id: Number(s.id),

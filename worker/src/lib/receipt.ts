@@ -29,15 +29,17 @@ function fareLines(r: Row) {
   const b = (r.fare_breakdown ?? {}) as Record<string, unknown>;
   const lines: { label: string; amount: number }[] = [];
   const options = money(b.options_total);
+  const sched = money(b.scheduled_fee);
   // A negotiated trip has one price both sides agreed on; it is shown as such, never split into a made-up base fare.
   if (b.negotiated) return [{ label: "Agreed fare", amount: money(r.fare) }];
   if (b.minimum_fare_applied) {
-    lines.push({ label: "Minimum fare", amount: money(Number(r.fare) - options) });
+    lines.push({ label: "Minimum fare", amount: money(Number(r.fare) - options - sched) });
   } else {
     lines.push({ label: "Base fare", amount: money(b.base_fare) });
     if (money(b.distance_charge) > 0) lines.push({ label: "Distance", amount: money(b.distance_charge) });
     if (money(b.time_charge) > 0) lines.push({ label: "Time", amount: money(b.time_charge) });
   }
+  if (sched !== 0) lines.push({ label: sched > 0 ? "Scheduled booking" : "Scheduled booking discount", amount: sched });
   if (options > 0) lines.push({ label: "Extras", amount: options });
   return lines;
 }
