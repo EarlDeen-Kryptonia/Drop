@@ -2532,6 +2532,85 @@
     });
   }
 
+  /** Scheduled ride prices: an extra percentage and/or flat fee on rides booked ahead. Most specific rule wins, never stacked. */
+  function scheduledPriceRules(box) {
+    box.textContent = "";
+    var card = h("div", { class: "card" }, h("div", { class: "t", text: "Scheduled ride prices" }),
+      h("p", { class: "muted", text: "Add a percentage and/or a flat amount to the fare when a passenger books ahead. A negative percentage is a discount. A rule for one ride type wins over a rule for the whole region, and only one rule is ever used. The passenger sees it as its own line, \"Scheduled booking\". Rides booked for now are not affected." }));
+    box.appendChild(card);
+    var reqs = [api("GET", "/admin/scheduled-price-rules"), can("region list") ? api("GET", "/admin/regions") : Promise.resolve({ body: { data: [] } })];
+    Promise.all(reqs).then(function (res) {
+      var rules = (res[0].body || {}).data || [], regions = (res[1].body || {}).data || [];
+      if (!rules.length) card.appendChild(h("div", { class: "empty", text: "No rules yet. Scheduled rides cost the normal fare." }));
+      var editing = null;
+      var form = null;
+      rules.forEach(function (r) {
+        var parts = [];
+        if (r.percent) parts.push((r.percent > 0 ? "+" : "") + r.percent + "%");
+        if (r.flat_fee) parts.push("+ " + r.currency + " " + r.flat_fee);
+        var row = h("div", { class: "row", style: "padding:10px 0;border-top:1px solid var(--line)" },
+          h("div", { class: "t", text: r.region + " \u00B7 " + (r.service || "All ride types") + (r.status ? "" : " (off)") }),
+          h("div", { class: "s", text: parts.join(" ") + (r.note ? " \u00B7 " + r.note : "") }));
+        if (can("scheduled_rides edit")) {
+          var ed = h("button", { text: "Edit", class: "small secondary", style: "margin:8px 8px 0 0" });
+          ed.addEventListener("click", function () { editing = r; openForm(); });
+          var del = h("button", { text: "Remove", class: "small danger", style: "margin-top:8px" });
+          del.addEventListener("click", function () {
+            confirmDo("Remove this price rule? Scheduled rides in this area go back to the normal fare. Rides already booked keep their price.", function () {
+              api("DELETE", "/admin/scheduled-price-rules/" + r.id).then(function (z) { toast(z.ok ? "Removed" : errText(z), !z.ok); if (z.ok) scheduledPriceRules(box); });
+            });
+          });
+          row.appendChild(ed); row.appendChild(del);
+        }
+        card.appendChild(row);
+      });
+      if (!can("scheduled_rides edit")) return;
+      var addBtn = h("button", { text: "Add a price rule", class: "small", style: "margin-top:12px" });
+      addBtn.addEventListener("click", function () { editing = null; openForm(); });
+      card.appendChild(addBtn);
+      var slot = h("div"); card.appendChild(slot);
+      function openForm() {
+        slot.textContent = "";
+        if (!regions.length) { slot.appendChild(h("p", { class: "msg err", text: "You need permission to list regions to add a rule." })); return; }
+        var f = {
+          region: select(regions.map(function (g) { return [g.id, g.name]; }), editing ? editing.region_id : regions[0].id),
+          svc: select([["", "All ride types in this region"]], ""),
+          pct: num(editing ? editing.percent : 0, "0"), flat: num(editing ? editing.flat_fee : 0, "0"),
+          on: select([["1", "On"], ["0", "Off"]], editing && !editing.status ? "0" : "1"),
+          note: h("input", { type: "text", maxlength: "200", value: editing && editing.note ? editing.note : "", placeholder: "Optional, for your team" })
+        };
+        var out = h("p", { class: "msg" });
+        function loadServices() {
+          var keep = editing && Number(f.region.value) === editing.region_id && editing.service_id != null ? String(editing.service_id) : f.svc.value;
+          api("GET", "/admin/services?region_id=" + f.region.value).then(function (r) {
+            var list = (r.body || {}).data || [];
+            f.svc.textContent = "";
+            f.svc.appendChild(h("option", { value: "", text: "All ride types in this region" }));
+            list.forEach(function (x) { f.svc.appendChild(h("option", { value: x.id, text: x.name })); });
+            f.svc.value = list.some(function (x) { return String(x.id) === keep; }) ? keep : "";
+          });
+        }
+        f.region.addEventListener("change", function () { editing = editing && Number(f.region.value) === editing.region_id ? editing : null; loadServices(); });
+        loadServices();
+        var save = h("button", { text: editing ? "Save changes" : "Save rule", style: "margin-top:10px" });
+        var cancel = h("button", { text: "Cancel", class: "ghost", style: "margin:10px 0 0 8px", on: { click: function () { slot.textContent = ""; } } });
+        save.addEventListener("click", function () {
+          save.disabled = true;
+          var body = { region_id: Number(f.region.value), service_id: f.svc.value ? Number(f.svc.value) : null, percent: Number(f.pct.value || 0), flat_fee: Number(f.flat.value || 0), status: f.on.value === "1", note: f.note.value.trim() || null };
+          api(editing ? "PUT" : "POST", "/admin/scheduled-price-rules" + (editing ? "/" + editing.id : ""), body).then(function (x) {
+            save.disabled = false;
+            if (x.ok) { toast("Saved"); scheduledPriceRules(box); } else msg(out, errText(x));
+          });
+        });
+        slot.appendChild(h("div", { style: "margin-top:12px;padding-top:12px;border-top:1px solid var(--line)" },
+          h("div", { class: "t", text: editing ? "Edit price rule" : "New price rule" }),
+          field("Region", f.region), field("Ride type", f.svc, "Pick one ride type, or leave on all. A ride type rule wins over the region rule."),
+          h("div", { class: "grid2" }, field("Percentage", f.pct, "Added to the trip fare (extras are not counted). Use a negative number for a discount, from -90 to 300."), field("Flat fee", f.flat, "Added on top, in the region's currency. 0 or more.")),
+          field("Status", f.on), field("Note", f.note), out, save, cancel));
+      }
+    });
+  }
+
   function pageScheduled(root) {
     loading(root);
     root.textContent = "";
@@ -2558,6 +2637,9 @@
       } else { [on, mn, md, ld, rc, rm, mp, ov].forEach(function (e) { e.disabled = true; }); }
       card.appendChild(out);
     });
+    var rulesBox = h("div");
+    root.appendChild(rulesBox);
+    scheduledPriceRules(rulesBox);
     var live = h("div", { class: "card" }, h("div", { class: "t", text: "Upcoming scheduled rides" }));
     root.appendChild(live);
     api("GET", "/admin/scheduled-rides").then(function (r) {
