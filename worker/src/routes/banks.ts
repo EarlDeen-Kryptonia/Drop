@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { withDb } from "../db";
-import { requireAuth } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { loadGateway } from "../lib/gateway-creds";
 import { requireApprovedDriver } from "../lib/roles";
 import { readBody, validationFailed } from "../lib/legacy";
@@ -10,7 +10,7 @@ export const bankRoutes = new Hono<AppEnv>();
 const KORAPAY = "https://api.korapay.com";
 
 /** Active Nigerian banks, A to Z. */
-bankRoutes.get("/banks", withDb, requireAuth, async (c) => {
+bankRoutes.get("/banks", withDb, requireWebOrBearer, async (c) => {
   const rows = (await c.get("db").query("select code, name, kind, logo_url from app.banks where active order by name")).rows;
   return c.json({ data: rows });
 });
@@ -39,7 +39,7 @@ async function resolveAccount(c: any, bankCode: string, account: string): Promis
 const validAccount = (n: unknown) => typeof n === "string" && /^\d{10}$/.test(n.trim());
 
 /** Account name lookup. When no gateway key is set the app lets the person type the name instead. */
-bankRoutes.post("/bank/resolve", withDb, requireAuth, async (c) => {
+bankRoutes.post("/bank/resolve", withDb, requireWebOrBearer, async (c) => {
   const b = await readBody(c);
   const code = String(b.bank_code ?? "").trim();
   const account = String(b.account_number ?? "").trim();
@@ -55,9 +55,9 @@ const mine = async (c: any) => {
 };
 
 /** The driver's payout account. Passengers do not get paid, so only approved drivers can use these. */
-bankRoutes.get("/bank/account", withDb, requireAuth, requireApprovedDriver, async (c) => c.json({ data: await mine(c) }));
+bankRoutes.get("/bank/account", withDb, requireWebOrBearer, requireApprovedDriver, async (c) => c.json({ data: await mine(c) }));
 
-bankRoutes.on(["PUT", "POST"], "/bank/account", withDb, requireAuth, requireApprovedDriver, async (c) => {
+bankRoutes.on(["PUT", "POST"], "/bank/account", withDb, requireWebOrBearer, requireApprovedDriver, async (c) => {
   const db = c.get("db");
   const b = await readBody(c);
   const code = String(b.bank_code ?? "").trim();

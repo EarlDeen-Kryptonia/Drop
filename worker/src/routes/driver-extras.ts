@@ -39,7 +39,7 @@ driverExtraRoutes.get("/driver/profile", withDb, requireWebOrBearer, async (c) =
 });
 
 /** Everything the withdraw screen needs: balance, smallest payout, bank account and the history. */
-driverExtraRoutes.get("/driver/payouts", withDb, requireAuth, async (c) => {
+driverExtraRoutes.get("/driver/payouts", withDb, requireWebOrBearer, async (c) => {
   const db = c.get("db");
   const me = c.get("user");
   const settings = await getPayoutSettings(db);

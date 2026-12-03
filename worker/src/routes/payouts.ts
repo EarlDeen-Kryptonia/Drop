@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { withDb } from "../db";
-import { requireAuth } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { audit, guard } from "../lib/permissions";
 import { InsufficientFunds, postToWallet, toMoney } from "../lib/wallet";
 import { readBody, validationFailed } from "../lib/legacy";
@@ -16,7 +16,7 @@ export const getPayoutSettings = async (db: import("pg").Client) => {
 const STATUS_NUM: Record<string, number> = { pending: 0, paid: 1, declined: 2 }; // what the app's list expects
 
 /** Driver asks to be paid out. Legacy name kept because the driver wallet screen calls it. */
-payoutRoutes.post("/save-withdrawrequest", withDb, requireAuth, async (c) => {
+payoutRoutes.post("/save-withdrawrequest", withDb, requireWebOrBearer, async (c) => {
   const db = c.get("db");
   const me = c.get("user");
   if (me.user_type !== "driver" && !(await db.query("select 1 from app.driver_profiles where user_id = $1 and status = 'approved'", [me.id])).rowCount)
@@ -52,7 +52,7 @@ payoutRoutes.post("/save-withdrawrequest", withDb, requireAuth, async (c) => {
 });
 
 /** The driver's own payout history, in the shape the older wallet screen reads. */
-payoutRoutes.get("/withdrawrequest-list", withDb, requireAuth, async (c) => {
+payoutRoutes.get("/withdrawrequest-list", withDb, requireWebOrBearer, async (c) => {
   const db = c.get("db");
   const me = c.get("user");
   const page = Math.max(Number(c.req.query("page")) || 1, 1);
