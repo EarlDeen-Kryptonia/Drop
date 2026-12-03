@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { withDb } from "../db";
 import { requireAuth } from "../auth/middleware";
+import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { readBody } from "../lib/legacy";
 import { vehicleFromProfile } from "../lib/driver-vehicle";
 import { getPayoutSettings } from "./payouts";
@@ -14,7 +15,7 @@ export const driverExtraRoutes = new Hono<AppEnv>();
 const STATUS_TEXT: Record<string, string> = { pending: "Pending", paid: "Paid", declined: "Declined" };
 
 /** Referral code, ride type and vehicle in one call. Works for any signed-in person who has a driver application. */
-driverExtraRoutes.get("/driver/profile", withDb, requireAuth, async (c) => {
+driverExtraRoutes.get("/driver/profile", withDb, requireWebOrBearer, async (c) => {
   const db = c.get("db");
   const me = c.get("user");
   const p = (await db.query(
@@ -64,7 +65,7 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
  * Earnings for the driver's Earnings screen (Today / Weekly / Report), same field names the screen already reads.
  * A trip's earning is its fare minus DROP's commission, for completed trips only. Days are Lagos days.
  */
-driverExtraRoutes.post("/earning-list", withDb, requireAuth, async (c) => {
+driverExtraRoutes.post("/earning-list", withDb, requireWebOrBearer, async (c) => {
   const db = c.get("db");
   const me = c.get("user");
   const b = await readBody(c);

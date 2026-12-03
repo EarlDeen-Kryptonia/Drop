@@ -1384,16 +1384,7 @@
     $("appModeLabel").textContent = driverMode ? "Driver app" : "Passenger app";
     if (screen === "wallet") {
       if (driverMode) {
-        var wallet = $("driverWalletContent");
-        if (wallet.dataset.loaded !== "1") {
-          api("/driver/status").then(function (r) {
-            var w = r.body && r.body.wallet || {};
-            wallet.innerHTML = "";
-            var p = document.createElement("p"); p.className = "wallet-balance"; p.textContent = money(w.balance, {code:"NGN"});
-            var label = document.createElement("p"); label.className = "muted"; label.textContent = "Available driver wallet balance";
-            wallet.append(p, label); wallet.dataset.loaded = "1";
-          }).catch(function () { wallet.textContent = "Could not load your driver wallet. Try again."; });
-        }
+        renderDriverEarnings();
       } else {
         renderPassengerWallet();
       }
@@ -1405,6 +1396,7 @@
       $("driverApp").hidden = true;
     }
     if (screen === "profile") {
+      if (driverMode) renderDriverVehicle();
       var target = driverMode ? $("driverProfileContent") : $("passengerProfileContent");
       target.innerHTML = "";
       var photoBox = document.createElement("div");
@@ -2405,120 +2397,350 @@
   $("viewLiveTrip").addEventListener("click", function () { activateAppScreen("home"); });
   $("passengerRefresh").addEventListener("click", loadPassengerData);
 
+  // ===== Driver mode: go online, requests, trip steps, earnings, history =====
+  var driverBusy = false, driverRenderKey = "", driverSeenReqs = null, driverLastPing = 0, driverActive = null, driverDone = null, driverWake = null, driverGeoWarned = false, driverAudio = null;
+  var DRIVER_COPY = {
+    accepted: ["Head to the pickup", "Drive to the passenger. Tap “I've arrived” when you are there."],
+    arrived: ["Waiting for your passenger", "Ask for the four-digit pickup code, then start the trip."],
+    in_progress: ["Trip in progress", "Follow the route. Complete the trip when you reach the destination."]
+  };
+  function dMoney(v, cur) { return money(v, cur || { code: "NGN" }); }
+  function dFail(r, fallback) { return (r && r.body && r.body.message) || fallback; }
+  function mapsUrl(p) { return "https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=" + encodeURIComponent(p.lat + "," + p.lng); }
+  function driverBeep() {
+    try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (_) {}
+    try {
+      if (!driverAudio) return;
+      var o = driverAudio.createOscillator(), g = driverAudio.createGain();
+      o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(driverAudio.destination); o.start();
+      setTimeout(function () { o.stop(); }, 250);
+    } catch (_) {}
+  }
+  function driverKeepAwake(on) {
+    try {
+      if (!on) { if (driverWake) { driverWake.release(); driverWake = null; } return; }
+      if (navigator.wakeLock && !driverWake) navigator.wakeLock.request("screen").then(function (w) { driverWake = w; w.addEventListener("release", function () { driverWake = null; }); }).catch(function () {});
+    } catch (_) {}
+  }
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && driverOnline) driverKeepAwake(true); });
+
+  function setDriverOnlineUi(on) {
+    driverOnline = on;
+    $("driverOnlineLabel").textContent = on ? "Online" : "Offline";
+    $("driverOnlineToggle").textContent = on ? "Go offline" : "Go online";
+    $("driverOnlineToggle").classList.toggle("is-on", on);
+    driverKeepAwake(on);
+  }
   function loadDriverData() {
-    api("/driver/status").then(function (r) {
-      if (r.status !== 200) throw new Error(r.body && r.body.message || "Driver status unavailable.");
-      driverOnline = r.body.is_online === true;
-      $("driverOnlineLabel").textContent = driverOnline ? "Online" : "Offline";
-      $("driverOnlineToggle").textContent = driverOnline ? "Go offline" : "Go online";
+    return api("/driver/status").then(function (r) {
+      if (r.status !== 200) throw new Error(dFail(r, "Driver status unavailable."));
+      setDriverOnlineUi(r.body.is_online === true);
       var w = r.body.wallet || {};
-      $("driverEligibility").textContent = "Wallet: " + money(w.balance, { code: "NGN" }) + " · Minimum: " + money(w.minimum, { code: "NGN" }) +
-        (r.body.online_block && r.body.online_block.message ? " · " + r.body.online_block.message : "");
-      loadDriverRequests(); loadDriverHistory();
+      var note = "Wallet: " + dMoney(w.balance) + " · Minimum to go online: " + dMoney(w.minimum);
+      if (r.body.online_block && r.body.online_block.message) note += " · " + r.body.online_block.message;
+      if (r.body.preferences && r.body.preferences.accepts_standard === false) note += " · Standard ride requests are switched off in your driver settings.";
+      $("driverEligibility").textContent = note;
+      loadDriverRequests(); loadDriverToday();
     }).catch(function (e) { setMsg($("driverMsg"), e.message, "err"); });
   }
-  function loadDriverRequests() {
-    api("/driver/requests").then(function (r) {
-      var box = $("driverRequests"); box.innerHTML = "";
-      if (r.status !== 200 || !r.body || r.body.status === false) {
-        box.textContent = r.body && r.body.message || "No requests available. Go online when you're ready.";
+  function loadDriverToday() {
+    api("/earning-list", { method: "POST", body: JSON.stringify({ type: "today" }) }).then(function (r) {
+      var b = r.body || {}, box = $("driverToday");
+      if (!box || r.status !== 200) return;
+      box.hidden = false; box.textContent = "";
+      box.append(el("span", "", "Today"), el("strong", "", dMoney(b.today_earnings)), el("span", "", (b.today_ride_request || 0) + (b.today_ride_request === 1 ? " trip" : " trips")));
+    }).catch(function () {});
+  }
+
+  function routeList(item, status) {
+    var ol = el("ol", "drv-route");
+    var stops = Array.isArray(item.stops) ? item.stops : [];
+    var line = function (label, text, state) { var li = el("li", state || ""); li.append(el("small", "", label), el("span", "", text)); ol.appendChild(li); };
+    line("Pickup", item.pickup.address || "Pickup point", status === "accepted" || status === "arrived" ? "now" : "done");
+    stops.forEach(function (s) { line("Stop " + s.sequence, (s.address || "Pinned location") + (s.status === "pending" ? "" : " · " + s.status), s.status === "completed" ? "done" : ""); });
+    line("Drop-off", item.dropoff.address || "Destination", "");
+    return ol;
+  }
+  function navTarget(a) {
+    if (a.status !== "in_progress") return a.pickup;
+    var stops = Array.isArray(a.stops) ? a.stops : [];
+    var next = stops.find(function (s) { return s.status !== "completed"; });
+    return next || a.dropoff;
+  }
+  function codeForm(label, hint, locked, onSubmit) {
+    var f = el("form", "drv-code"); f.noValidate = true;
+    var inp = document.createElement("input"); inp.type = "text"; inp.inputMode = "numeric"; inp.autocomplete = "one-time-code"; inp.maxLength = 4; inp.placeholder = "0000"; inp.setAttribute("aria-label", label);
+    inp.addEventListener("input", function () { inp.value = inp.value.replace(/\D/g, "").slice(0, 4); });
+    var b = el("button", "primary", "Verify"); b.type = "submit";
+    var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+    if (locked) { inp.disabled = true; b.disabled = true; m.textContent = "Too many wrong tries. Wait a few minutes and try again."; m.className = "msg err"; }
+    f.append(el("strong", "", label), el("p", "muted small", hint), el("div", "drv-code-row"), m);
+    f.querySelector(".drv-code-row").append(inp, b);
+    f.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      if (!/^\d{4}$/.test(inp.value)) { setMsg(m, "Enter the four-digit code.", "err"); return; }
+      b.disabled = true;
+      onSubmit(inp.value).then(function (r) {
+        if (r.status >= 200 && r.status < 300 && r.body && r.body.status !== false) { loadDriverRequests(true); return; }
+        var left = r.body && r.body.attempts_left;
+        setMsg(m, dFail(r, "That code was not accepted.") + (left != null ? " (" + left + " tries left)" : ""), "err"); b.disabled = false;
+      }).catch(function () { setMsg(m, "Network problem. Try again.", "err"); b.disabled = false; });
+    });
+    return f;
+  }
+  function stepRequest(path, okMsg) {
+    if (driverBusy) return; driverBusy = true;
+    return api(path, { method: "POST", body: "{}" }).then(function (r) {
+      if (r.status < 200 || r.status >= 300 || (r.body && r.body.status === false)) throw new Error(dFail(r, "That action could not be completed."));
+      if (okMsg) setMsg($("driverMsg"), okMsg, "ok"); else setMsg($("driverMsg"), "", "");
+      return r;
+    }).catch(function (e) { setMsg($("driverMsg"), e.message, "err"); return null; })
+      .finally(function () { driverBusy = false; });
+  }
+  function finishTrip(a) {
+    if (!window.confirm("Complete this trip now?")) return;
+    stepRequest("/driver/rides/" + a.id + "/complete").then(function (r) {
+      if (!r) return;
+      driverDone = { id: a.id, fare: a.fare, earning: a.earning, commission: a.commission, payment_method: a.payment_method, collect_cash: a.payment_method !== "wallet" };
+      api("/driver/rides/" + a.id + "/receipt").then(function (x) {
+        var d = x.body && x.body.data; if (d) driverDone = { id: a.id, fare: d.fare, earning: d.earning, commission: d.commission, collect_cash: d.collect_cash, cash_extras: d.cash_extras };
+      }).catch(function () {}).finally(function () { loadDriverData(); });
+    });
+  }
+  function renderActive(box, a) {
+    var copy = DRIVER_COPY[a.status] || [String(a.status).replace(/_/g, " "), ""];
+    var card = el("article", "drv-card");
+    card.append(el("p", "eyebrow", "Trip #" + a.id), el("h3", "", copy[0]), el("p", "muted", copy[1]));
+    var facts = el("div", "drv-facts");
+    facts.append(el("div", "", ""), el("div", "", ""), el("div", "", ""));
+    facts.children[0].append(el("small", "", "Passenger"), el("strong", "", (a.rider && a.rider.first_name) || "Passenger"));
+    facts.children[1].append(el("small", "", "Fare"), el("strong", "", dMoney(a.fare)));
+    facts.children[2].append(el("small", "", "You earn"), el("strong", "", dMoney(a.earning)));
+    card.appendChild(facts);
+    if (a.payment_method !== "wallet") card.appendChild(el("p", "drv-cash", "Collect " + dMoney(a.fare) + " in " + (a.payment_method === "cash" ? "cash" : a.payment_method) + " from the passenger."));
+    card.appendChild(routeList(a, a.status));
+    var nav = el("a", "button-link", a.status === "in_progress" ? "Navigate to next point" : "Navigate to pickup");
+    nav.href = mapsUrl(navTarget(a)); nav.target = "_blank"; nav.rel = "noopener"; card.appendChild(nav);
+
+    if (a.status === "arrived" && a.pickup_required) {
+      card.appendChild(codeForm("Pickup code", "Ask the passenger for the four-digit code shown in their app.", a.pickup_locked, function (code) {
+        return api("/driver/rides/" + a.id + "/verify-pickup", { method: "POST", body: JSON.stringify({ code: code }) });
+      }));
+    }
+    var c = a.courier, stops = Array.isArray(a.stops) ? a.stops : [];
+    var allStopsDone = stops.every(function (s) { return s.status === "completed"; });
+    if (c) {
+      var cc = el("div", "drv-courier"); cc.append(el("strong", "", "Parcel delivery"));
+      if (c.parcel_description) cc.appendChild(el("p", "muted small", c.parcel_description));
+      if (c.recipient_name) cc.appendChild(el("p", "muted small", "Recipient: " + c.recipient_name));
+      card.appendChild(cc);
+      if (a.status === "in_progress" && c.pin_required && allStopsDone) {
+        card.appendChild(codeForm("Delivery PIN", "Ask the recipient for their four-digit PIN to hand over the parcel.", c.pin_locked, function (pin) {
+          return api("/driver/rides/" + a.id + "/verify-delivery", { method: "POST", body: JSON.stringify({ pin: pin }) });
+        }));
+      }
+    }
+    var actions = el("div", "driver-actions");
+    var add = function (label, cls, fn, disabled) { var b = el("button", cls, label); b.type = "button"; b.disabled = !!disabled; b.addEventListener("click", fn); actions.appendChild(b); };
+    var go = function (path) { return function () { stepRequest(path).then(function (r) { if (r) loadDriverRequests(true); }); }; };
+    if (a.status === "accepted") add("I've arrived", "primary", go("/driver/rides/" + a.id + "/arrived"));
+    if (a.status === "arrived") add("Start trip", "primary", go("/driver/rides/" + a.id + "/start"), a.pickup_required);
+    if (a.status === "in_progress") {
+      var next = stops.find(function (s) { return s.status !== "completed"; });
+      if (next && next.status === "pending") add("Arrived at stop " + next.sequence, "primary", go("/driver/rides/" + a.id + "/stops/" + next.id + "/arrived"));
+      else if (next && next.status === "arrived") add("Stop " + next.sequence + " done", "primary", go("/driver/rides/" + a.id + "/stops/" + next.id + "/complete"));
+      else add("Complete trip", "primary", function () { finishTrip(a); }, !!(c && c.pin_required));
+    }
+    if (a.status === "accepted" || a.status === "arrived") add("Release this request", "ghost", function () {
+      if (window.confirm("Release this request? It goes back to nearby drivers and the passenger is not charged.")) go("/driver/rides/" + a.id + "/cancel")();
+    });
+    card.appendChild(actions);
+    box.appendChild(card);
+  }
+  function renderDone(box) {
+    var d = driverDone, card = el("article", "drv-card drv-done");
+    card.append(el("p", "eyebrow", "Trip #" + d.id), el("h3", "", "Trip complete"));
+    var facts = el("div", "drv-facts"); [["Fare", dMoney(d.fare)], ["DROP commission", dMoney(d.commission)], ["You earned", dMoney(d.earning)]].forEach(function (f) { var x = el("div", ""); x.append(el("small", "", f[0]), el("strong", "", f[1])); facts.appendChild(x); });
+    card.appendChild(facts);
+    if (d.collect_cash) card.appendChild(el("p", "drv-cash", "Make sure you collected the cash from the passenger."));
+    var b = el("button", "primary", "Done"); b.type = "button"; b.addEventListener("click", function () { driverDone = null; driverRenderKey = ""; loadDriverRequests(true); loadDriverToday(); });
+    card.appendChild(b); box.appendChild(card);
+  }
+  function renderRequest(box, req) {
+    var card = el("article", "drv-card drv-req");
+    var top = el("div", "drv-req-top");
+    top.append(el("strong", "drv-fare", dMoney(req.fare)), el("span", "drv-timer", ""));
+    var t = top.lastChild; if (req.expires_at) { t.dataset.expires = new Date(req.expires_at).getTime(); }
+    card.appendChild(top);
+    card.appendChild(el("p", "muted small", "You earn " + dMoney(req.earning) + " after " + dMoney(req.commission) + " commission · " + (req.payment_method === "wallet" ? "Paid from wallet" : "Pay " + req.payment_method)));
+    var meta = [req.pickup_distance_km + " km to pickup"]; if (req.pickup_eta_minutes) meta.push("about " + req.pickup_eta_minutes + " min");
+    meta.push(Number(req.distance).toFixed(1) + " " + (req.distance_unit || "km") + " trip"); if (req.duration_minutes) meta.push(req.duration_minutes + " min");
+    card.appendChild(el("p", "muted small", meta.join(" · ")));
+    card.appendChild(routeList(req, "searching"));
+    var actions = el("div", "driver-actions");
+    var acc = el("button", "primary", "Accept"); acc.type = "button";
+    var dec = el("button", "ghost", "Decline"); dec.type = "button";
+    acc.addEventListener("click", function () { stepRequest("/driver/requests/" + req.id + "/accept").then(function () { loadDriverRequests(true); }); });
+    dec.addEventListener("click", function () { stepRequest("/driver/requests/" + req.id + "/decline").then(function () { loadDriverRequests(true); }); });
+    actions.append(acc, dec); card.appendChild(actions); box.appendChild(card);
+  }
+  function tickDriverTimers() {
+    document.querySelectorAll(".drv-timer[data-expires]").forEach(function (t) {
+      var s = Math.max(0, Math.round((Number(t.dataset.expires) - Date.now()) / 1000));
+      t.textContent = s > 0 ? s + "s left" : "Expired"; t.classList.toggle("low", s <= 15);
+    });
+  }
+  setInterval(tickDriverTimers, 1000);
+
+  function loadDriverRequests(force) {
+    return api("/driver/requests").then(function (r) {
+      var box = $("driverRequests"), b = r.body || {};
+      var key;
+      if (r.status !== 200 || b.status === false) {
+        driverActive = null; driverSeenReqs = null;
+        key = "msg:" + (b.code || r.status);
+        if (!force && key === driverRenderKey) return;
+        driverRenderKey = key; box.innerHTML = "";
+        if (driverDone) { renderDone(box); return; }
+        if (b.code === "not_online") setDriverOnlineUi(false);
+        box.appendChild(el("p", "muted", b.message || "Could not load requests."));
         return;
       }
-      var active = r.body.active;
-      if (active) {
-        var a = document.createElement("article"); a.className = "history-item";
-        var h = document.createElement("strong"); h.textContent = "Trip #" + active.id + " · " + active.status.replace(/_/g, " ");
-        var stops = Array.isArray(active.stops) ? active.stops : [];
-        var route = [active.pickup.address || "Pickup"].concat(stops.map(function (stop) { return stop.address || ("Stop " + stop.sequence); })).concat([active.dropoff.address || "Destination"]);
-        var d = document.createElement("p"); d.textContent = route.join(" → ") + " · " + money(active.fare, {code:"NGN"});
-        a.append(h, d);
-        if (stops.length) {
-          var list = document.createElement("ol"); list.className = "driver-stop-list";
-          stops.forEach(function (stop, i) {
-            var li = document.createElement("li"); li.textContent = "Stop " + (i + 1) + ": " + (stop.address || "Pinned location") + " — " + String(stop.status || "pending");
-            list.appendChild(li);
-          });
-          a.appendChild(list);
-        }
-        var actions = document.createElement("div"); actions.className = "driver-actions";
-        var steps = active.status === "accepted" ? [["arrived","I've arrived"]] : active.status === "arrived" ? [["start","Start trip"]] : [];
-        if (active.status === "in_progress") {
-          var nextStop = stops.find(function (stop) { return stop.status !== "completed"; });
-          if (nextStop && nextStop.status === "pending") steps.push(["stops/" + nextStop.id + "/arrived", "Arrived at stop " + nextStop.sequence]);
-          else if (nextStop && nextStop.status === "arrived") steps.push(["stops/" + nextStop.id + "/complete", "Complete stop " + nextStop.sequence]);
-          else steps.push(["complete", "Complete trip"]);
-        }
-        steps.forEach(function (step) {
-          var b = document.createElement("button"); b.type = "button"; b.className = "primary"; b.textContent = step[1];
-          b.addEventListener("click", function () { driverAction("/driver/rides/" + active.id + "/" + step[0], "POST", {}); });
-          actions.appendChild(b);
-        });
-        if (["accepted", "arrived"].includes(active.status)) {
-          var cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "ghost"; cancel.textContent = "Release this request";
-          cancel.addEventListener("click", function () {
-            if (window.confirm("Release this request? It will return to the nearby driver pool.")) driverAction("/driver/rides/" + active.id + "/cancel", "POST", {});
-          });
-          actions.appendChild(cancel);
-        }
-        a.appendChild(actions); box.appendChild(a); return;
+      var active = b.active;
+      driverActive = active || null;
+      if (active) { driverDone = null; setDriverOnlineUi(true); }
+      var reqs = active ? [] : (b.requests || []);
+      var bids = (b.bids || []).length;
+      if (driverDone && !active) key = "done:" + driverDone.id;
+      else key = active
+        ? "a:" + [active.id, active.status, active.pickup_required, active.pickup_locked, active.courier && active.courier.pin_required, (active.stops || []).map(function (s) { return s.id + s.status; }).join(",")].join("|")
+        : "r:" + reqs.map(function (x) { return x.id + ":" + x.fare; }).join(",") + "|b" + bids + "|p" + (b.preferences && b.preferences.accepts_standard);
+      var ids = reqs.map(function (x) { return x.id; });
+      if (!active && driverSeenReqs && ids.some(function (id) { return driverSeenReqs.indexOf(id) < 0; })) driverBeep();
+      driverSeenReqs = active ? null : ids;
+      if (!force && key === driverRenderKey) return;
+      driverRenderKey = key; box.innerHTML = "";
+      if (active) renderActive(box, active);
+      else if (driverDone) renderDone(box);
+      else {
+        if (b.preferences && b.preferences.accepts_standard === false) box.appendChild(el("p", "note", "Standard ride requests are switched off in your driver settings, so none are shown here."));
+        if (!reqs.length) box.appendChild(el("p", "muted", "You are online. Waiting for nearby ride requests…"));
+        reqs.forEach(function (req) { renderRequest(box, req); });
+        if (bids) box.appendChild(el("p", "note", bids + (bids === 1 ? " passenger is" : " passengers are") + " offering their own price. Open the DROP mobile app to answer fare offers."));
       }
-      var rows = r.body.requests || [];
-      if (!rows.length) { box.textContent = "No nearby ride requests at the moment."; return; }
-      rows.forEach(function (req) {
-        var a = document.createElement("article"); a.className = "history-item";
-        var h = document.createElement("strong"); h.textContent = "Request #" + req.id + " · " + money(req.fare, {code:"NGN"});
-        var route = [req.pickup.address || "Pickup"].concat((req.stops || []).map(function (stop) { return stop.address || "Additional stop"; })).concat([req.dropoff.address || "Destination"]);
-        var d = document.createElement("p"); d.textContent = route.join(" → ") + " · " + req.pickup_distance_km + " km away";
-        var actions = document.createElement("div"); actions.className = "driver-actions";
-        [["accept","Accept"],["decline","Decline"]].forEach(function (act) {
-          var b = document.createElement("button"); b.type = "button"; b.className = act[0] === "accept" ? "primary" : "ghost"; b.textContent = act[1];
-          b.addEventListener("click", function () { driverAction("/driver/requests/" + req.id + "/" + act[0], "POST", {}); });
-          actions.appendChild(b);
-        });
-        a.append(h, d, actions); box.appendChild(a);
-      });
-    }).catch(function (e) { setMsg($("driverMsg"), e.message, "err"); });
-  }
-  function driverAction(path, method, body) {
-    api(path, { method: method, body: JSON.stringify(body || {}) }).then(function (r) {
-      if (r.status < 200 || r.status >= 300 || (r.body && r.body.status === false)) throw new Error(r.body && r.body.message || "That action could not be completed.");
-      setMsg($("driverMsg"), "Updated.", "ok"); loadDriverData();
+      tickDriverTimers();
     }).catch(function (e) { setMsg($("driverMsg"), e.message, "err"); });
   }
   function loadDriverHistory() {
     api("/driver/rides/history").then(function (r) {
       var box = $("driverHistory"); box.innerHTML = "";
-      (r.body && r.body.data || []).slice(0, 10).forEach(function (trip) {
-        var item = document.createElement("article"); item.className = "history-item";
-        var h = document.createElement("strong"); h.textContent = "Trip #" + trip.id + " · " + money(trip.earning, {code:"NGN"}) + " earned";
-        var d = document.createElement("p"); d.textContent = (trip.pickup_address || "Pickup") + " → " + (trip.dropoff_address || "Destination");
-        item.append(h, d); box.appendChild(item);
+      var list = (r.body && r.body.data) || [];
+      list.forEach(function (trip) {
+        var item = el("article", "history-item is-link");
+        var when = trip.completed_at ? new Date(trip.completed_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+        item.append(el("strong", "", dMoney(trip.earning) + " earned · Trip #" + trip.id), el("p", "", (trip.pickup_address || "Pickup") + " → " + (trip.dropoff_address || "Destination")), el("p", "muted small", when + " · Fare " + dMoney(trip.fare) + " · Commission " + dMoney(trip.commission)));
+        var more = el("div", "drv-receipt"); more.hidden = true; item.appendChild(more);
+        item.addEventListener("click", function () {
+          if (!more.hidden) { more.hidden = true; return; }
+          more.hidden = false; more.textContent = "Loading…";
+          api("/driver/rides/" + trip.id + "/receipt").then(function (x) {
+            var d = x.body && x.body.data; more.textContent = "";
+            if (!d) { more.textContent = "No receipt for this trip."; return; }
+            (d.lines || []).forEach(function (l) { var row = el("div", "drv-line"); row.append(el("span", "", l.label), el("span", "", dMoney(l.amount))); more.appendChild(row); });
+            [["Commission", "-" + dMoney(d.commission)], ["You earned", dMoney(d.earning)]].forEach(function (l, i) { var row = el("div", "drv-line" + (i ? " total" : "")); row.append(el("span", "", l[0]), el("span", "", l[1])); more.appendChild(row); });
+          }).catch(function () { more.textContent = "Could not load the receipt."; });
+        });
+        box.appendChild(item);
       });
-      if (!box.children.length) box.textContent = "No completed trips yet.";
+      if (!list.length) box.appendChild(el("p", "muted", "No completed trips yet."));
+    }).catch(function () { $("driverHistory").textContent = "Could not load your trips."; });
+  }
+
+  // ----- Earnings & wallet -----
+  var earnTab = "today", earnFrom = "", earnTo = "";
+  function renderDriverEarnings() {
+    var root = $("driverWalletContent"); root.innerHTML = "";
+    var bal = el("div", "wallet-card"); bal.append(el("p", "muted small", "Driver wallet balance"), el("p", "wallet-balance", "…"));
+    root.appendChild(bal);
+    api("/driver/status").then(function (r) { var w = (r.body && r.body.wallet) || {}; bal.querySelector(".wallet-balance").textContent = dMoney(w.balance); bal.appendChild(el("p", "muted small", "Minimum to go online: " + dMoney(w.minimum))); }).catch(function () { bal.querySelector(".wallet-balance").textContent = "—"; });
+    var tabs = el("div", "pax-chips drv-tabs"); tabs.setAttribute("role", "tablist");
+    [["today", "Today"], ["week", "This week"], ["report", "Date range"]].forEach(function (t) {
+      var b = el("button", "pax-chip" + (earnTab === t[0] ? " on" : ""), t[1]); b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", earnTab === t[0] ? "true" : "false");
+      b.addEventListener("click", function () { earnTab = t[0]; renderDriverEarnings(); }); tabs.appendChild(b);
+    });
+    root.appendChild(tabs);
+    var out = el("div", "drv-earn"); root.appendChild(out);
+    var body = { type: earnTab === "report" ? "report" : earnTab };
+    if (earnTab === "report") {
+      var f = el("form", "drv-range"), a = document.createElement("input"), z = document.createElement("input");
+      a.type = z.type = "date"; a.value = earnFrom; z.value = earnTo; a.setAttribute("aria-label", "From date"); z.setAttribute("aria-label", "To date");
+      var go = el("button", "primary", "Show"); go.type = "submit"; f.append(a, z, go);
+      f.addEventListener("submit", function (ev) { ev.preventDefault(); earnFrom = a.value; earnTo = z.value; renderDriverEarnings(); });
+      root.insertBefore(f, out);
+      if (earnFrom) body.from_date = earnFrom; if (earnTo) body.to_date = earnTo;
+    }
+    out.textContent = "Loading…";
+    api("/earning-list", { method: "POST", body: JSON.stringify(body) }).then(function (r) {
+      var b = r.body || {}; if (r.status !== 200) { out.textContent = dFail(r, "Could not load earnings."); return; }
+      out.textContent = "";
+      var total = earnTab === "today" ? b.today_earnings : b.total_earnings, rides = earnTab === "today" ? b.today_ride_request : b.total_ride_count;
+      if (earnTab === "report" && !earnFrom) { earnFrom = b.from_date; earnTo = b.to_date; var ins = root.querySelectorAll(".drv-range input"); if (ins[0]) { ins[0].value = earnFrom; ins[1].value = earnTo; } }
+      var big = el("div", "drv-earn-total"); big.append(el("small", "", earnTab === "today" ? "Earned today" : earnTab === "week" ? "Earned in the last 7 days" : "Earned " + (b.from_date || "") + " to " + (b.to_date || "")), el("strong", "", dMoney(total)), el("span", "", (rides || 0) + (rides === 1 ? " trip" : " trips")));
+      out.appendChild(big);
+      if (Array.isArray(b.week_report)) {
+        var max = Math.max.apply(null, b.week_report.map(function (d) { return d.amount; }).concat([1])), chart = el("div", "drv-bars");
+        b.week_report.forEach(function (d) { var col = el("div", "drv-bar"), bar = el("i", ""); bar.style.height = Math.max(4, Math.round(d.amount / max * 100)) + "%"; bar.title = d.date + ": " + dMoney(d.amount); col.append(el("small", "", d.amount ? dMoney(d.amount).replace(/\.00$/, "") : ""), bar, el("small", "", d.day)); chart.appendChild(col); });
+        out.appendChild(chart);
+      }
+      var split = el("div", "drv-split"); [["Cash trips", b.total_cash_ride], ["Wallet trips", b.total_wallet_ride], ["Card trips", b.total_card_ride]].forEach(function (s) { var x = el("div", ""); x.append(el("small", "", s[0]), el("strong", "", dMoney(s[1]))); split.appendChild(x); });
+      out.appendChild(split);
+      out.appendChild(el("p", "muted small", "Earnings are fares minus DROP commission on completed trips. Split shows the full fare by how each trip was paid. Days follow Lagos time."));
+    }).catch(function () { out.textContent = "Could not load earnings."; });
+  }
+  function renderDriverVehicle() {
+    var box = $("driverVehicle"); if (!box) return; box.textContent = "";
+    api("/driver/profile").then(function (r) {
+      var b = r.body || {}; if (r.status !== 200) return;
+      var v = b.vehicle || {}, card = el("article", "history-item");
+      card.append(el("strong", "", "Your vehicle"), el("p", "", [b.service_name, v.color, v.model, v.year].filter(Boolean).join(" · ") || "No vehicle details yet."));
+      if (v.plate) card.appendChild(el("p", "muted small", "Plate: " + v.plate));
+      if (b.referral_code) card.appendChild(el("p", "muted small", "Referral code: " + b.referral_code));
+      if (b.documents_requested) card.appendChild(el("p", "note", "DROP has asked for " + b.documents_requested + " updated document" + (b.documents_requested === 1 ? "" : "s") + ". Upload them in the mobile app."));
+      box.appendChild(card);
     }).catch(function () {});
   }
-  $("driverOnlineToggle").addEventListener("click", function () {
-    var online = !driverOnline, btn = $("driverOnlineToggle"); btn.disabled = true;
-    function send(pos) {
-      var body = { online: online };
-      if (online) { body.latitude = pos.coords.latitude; body.longitude = pos.coords.longitude; }
-      driverAction("/driver/online", "POST", body);
-      btn.disabled = false;
-    }
-    if (!online) { send(null); driverOnline = false; $("driverOnlineLabel").textContent = "Offline"; $("driverOnlineToggle").textContent = "Go online"; return; }
-    if (!navigator.geolocation) { setMsg($("driverMsg"), "Location is required to go online.", "err"); btn.disabled = false; return; }
-    navigator.geolocation.getCurrentPosition(send, function () {
-      setMsg($("driverMsg"), "Allow location access to go online.", "err"); btn.disabled = false;
-    }, { enableHighAccuracy: true, timeout: 12000 });
-  });
-  $("driverRefresh").addEventListener("click", loadDriverData);
-  function refreshDriverLocation() {
+
+  // ----- Online toggle and location -----
+  function pingDriverLocation(force) {
     if (!driverOnline || !navigator.geolocation) return;
+    var gap = driverActive ? 10000 : 30000;
+    if (!force && Date.now() - driverLastPing < gap - 500) return;
+    driverLastPing = Date.now();
     navigator.geolocation.getCurrentPosition(function (p) {
       api("/driver/location", { method: "POST", body: JSON.stringify({ latitude: p.coords.latitude, longitude: p.coords.longitude }) }).catch(function () {});
-    }, function () {}, { maximumAge: 20000, timeout: 8000 });
+    }, function () {
+      if (!driverGeoWarned) { driverGeoWarned = true; setMsg($("driverMsg"), "We cannot read your location. Passengers will not be matched to you until location is allowed.", "err"); }
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 8000 });
   }
-  setInterval(refreshDriverLocation, 30000);
+  $("driverOnlineToggle").addEventListener("click", function () {
+    var online = !driverOnline, btn = $("driverOnlineToggle");
+    if (btn.disabled) return;
+    if (!online && driverActive && !window.confirm("You have an open trip. Going offline will not cancel it. Go offline anyway?")) return;
+    btn.disabled = true;
+    function done(r) {
+      btn.disabled = false;
+      if (r && r.status >= 200 && r.status < 300 && r.body && r.body.status !== false) { setDriverOnlineUi(online); setMsg($("driverMsg"), online ? "You are online. Keep this page open to receive requests." : "You are offline.", "ok"); driverGeoWarned = false; driverLastPing = Date.now(); driverRenderKey = ""; loadDriverRequests(true); }
+      else setMsg($("driverMsg"), dFail(r, "Could not change your status."), "err");
+    }
+    if (!online) { api("/driver/online", { method: "POST", body: JSON.stringify({ online: false }) }).then(done).catch(function () { btn.disabled = false; setMsg($("driverMsg"), "Network problem. Try again.", "err"); }); return; }
+    if (!navigator.geolocation) { setMsg($("driverMsg"), "This browser cannot share your location, which is needed to go online.", "err"); btn.disabled = false; return; }
+    try { var AC = window.AudioContext || window.webkitAudioContext; if (AC) { driverAudio = driverAudio || new AC(); if (driverAudio.resume) driverAudio.resume(); } } catch (_) {}
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      api("/driver/online", { method: "POST", body: JSON.stringify({ online: true, latitude: pos.coords.latitude, longitude: pos.coords.longitude }) }).then(done).catch(function () { btn.disabled = false; setMsg($("driverMsg"), "Network problem. Try again.", "err"); });
+    }, function () { setMsg($("driverMsg"), "Allow location access in your browser to go online.", "err"); btn.disabled = false; }, { enableHighAccuracy: true, timeout: 12000 });
+  });
+  $("driverRefresh").addEventListener("click", function () { driverRenderKey = ""; loadDriverData(); });
+  setInterval(function () { pingDriverLocation(false); }, 5000);
 
   checkSession();
 })();
