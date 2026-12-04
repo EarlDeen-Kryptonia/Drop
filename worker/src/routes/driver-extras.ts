@@ -6,6 +6,7 @@ import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { readBody } from "../lib/legacy";
 import { vehicleFromProfile } from "../lib/driver-vehicle";
 import { getPayoutSettings } from "./payouts";
+import { applyDueBankChange, pendingChange, pendingView } from "../lib/bank-protection";
 import { routeLine } from "../lib/routing";
 import { iconKeyFor } from "./map-icons";
 
@@ -43,6 +44,8 @@ driverExtraRoutes.get("/driver/payouts", withDb, requireWebOrBearer, async (c) =
   const db = c.get("db");
   const me = c.get("user");
   const settings = await getPayoutSettings(db);
+  await applyDueBankChange(db, me.id, c.env); // a change whose hold is over becomes the saved account before we read it
+  const waiting = await pendingChange(db, me.id);
   const w = (await db.query("select balance, currency from app.wallets where user_id = $1 and kind = 'driver'", [me.id])).rows[0];
   const bank = (await db.query("select bank_name, account_number, account_holder_name from app.user_bank_accounts where user_id = $1", [me.id])).rows[0];
   const rows = (await db.query("select id, amount, currency, status, created_at from app.withdraw_requests where user_id = $1 order by id desc limit 30", [me.id])).rows;
@@ -53,6 +56,7 @@ driverExtraRoutes.get("/driver/payouts", withDb, requireWebOrBearer, async (c) =
     balance: Number(w?.balance ?? 0),
     currency: String(w?.currency ?? "NGN").trim(),
     has_pending: pending,
+    bank_change_pending: pendingView(waiting),
     bank: bank?.account_number ? { bank_name: bank.bank_name, account_number: bank.account_number, account_name: bank.account_holder_name } : null,
     history: rows.map((r) => ({ id: Number(r.id), amount: Number(r.amount), currency: String(r.currency).trim(), status: r.status, status_text: STATUS_TEXT[r.status] ?? r.status, created_at: r.created_at })),
   });

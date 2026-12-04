@@ -2951,11 +2951,12 @@
     var nameBox = el("div", "drv-bank-name"); nameBox.hidden = true;
     var nameInput = document.createElement("input"); nameInput.type = "text"; nameInput.maxLength = 120; nameInput.placeholder = "Account name"; nameInput.setAttribute("aria-label", "Account name"); nameInput.hidden = true;
     var resolved = el("p", "drv-resolved", ""); resolved.hidden = true;
+    var pw = document.createElement("input"); pw.type = "password"; pw.autocomplete = "current-password"; pw.maxLength = 72; pw.placeholder = "Your DROP password"; pw.setAttribute("aria-label", "Your password"); pw.hidden = true;
     var check = el("button", "primary", "Check account"); check.type = "submit";
     var save = el("button", "primary", "Save this account"); save.type = "button"; save.hidden = true;
     var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
     var state = { code: "", number: "", ready: false };
-    function reset() { state.ready = false; save.hidden = true; resolved.hidden = true; nameInput.hidden = true; check.hidden = false; }
+    function reset() { state.ready = false; save.hidden = true; pw.hidden = true; resolved.hidden = true; nameInput.hidden = true; check.hidden = false; }
     sel.addEventListener("change", reset); acct.addEventListener("input", function () { acct.value = acct.value.replace(/\D/g, "").slice(0, 10); reset(); });
     sel.appendChild(Object.assign(document.createElement("option"), { value: "", textContent: "Loading banks…" }));
     loadBanks().then(function (list) {
@@ -2975,28 +2976,54 @@
         if (b.resolved) { resolved.hidden = false; resolved.textContent = "Account name: " + b.account_name; state.name = b.account_name; nameInput.hidden = true; }
         else if (b.reason === "not_found") { state.ready = false; setMsg(m, "We could not find this account. Check the bank and number.", "err"); return; }
         else { state.name = ""; resolved.hidden = false; resolved.textContent = "We cannot look up the name automatically. Type it exactly as your bank shows it."; nameInput.hidden = false; nameInput.value = (current && current.account_name) || ""; }
-        check.hidden = true; save.hidden = false;
+        check.hidden = true; save.hidden = false; pw.hidden = false;
       }).catch(function () { check.disabled = false; setMsg(m, "Network problem. Try again.", "err"); });
     });
     save.addEventListener("click", function () {
       if (!state.ready) return;
       var body = { bank_code: state.code, account_number: state.number };
       if (!state.name) { body.account_name = nameInput.value.trim(); if (!body.account_name) { setMsg(m, "Enter the account name.", "err"); return; } }
-      save.disabled = true;
+      if (!pw.value) { setMsg(m, "Enter your password to confirm it is you.", "err"); pw.focus(); return; }
+      body.password = pw.value;
+      save.disabled = true; setMsg(m, "Saving…", "");
       api("/bank/account", { method: "PUT", body: JSON.stringify(body) }).then(function (r) {
-        save.disabled = false;
-        if (r.status === 200 && r.body && r.body.data) onSaved(r.body.data); else setMsg(m, dFail(r, "Could not save the account."), "err");
+        save.disabled = false; pw.value = "";
+        if (r.status === 200 && r.body) onSaved(r.body); else setMsg(m, firstError(r.body, dFail(r, "Could not save the account.")), "err");
       }).catch(function () { save.disabled = false; setMsg(m, "Network problem. Try again.", "err"); });
     });
-    form.append(sel, acct, resolved, nameInput, check, save, m); host.appendChild(form);
+    form.append(sel, acct, resolved, nameInput, pw, check, save, m); host.appendChild(form);
   }
   function openBankSheet(current, done) {
     openTripSheet(function (host) {
       host.appendChild(sheetTitle(current ? "Change payout account" : "Add payout account"));
       host.appendChild(el("p", "muted", "Payouts are sent to this account. Make sure it is yours and the name matches your bank records."));
-      bankForm(host, current, function (data) { closeTripSheet(); done(data); });
+      host.appendChild(el("p", "note", "For your safety, a new payout account waits a short time before it takes effect. Payouts are paused during that time, and we tell you by notification and email."));
+      bankForm(host, current, function (res) {
+        // Show what happens next instead of closing silently: the account is on hold, not live yet.
+        host.textContent = ""; host.appendChild(sheetTitle("Request received"));
+        host.appendChild(el("p", "", (res && res.message) || "Your request was saved."));
+        var ok = el("button", "primary", "Done"); ok.type = "button"; ok.addEventListener("click", function () { closeTripSheet(); done(res); }); host.appendChild(ok);
+      });
       sheetClose(host);
     });
+  }
+
+  function fmtWhen(iso) { try { return new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); } catch (_) { return ""; } }
+  // Shown while a new payout account is on hold: when it starts, that payouts are paused, and a way to cancel it.
+  function pendingBox(p, onDone) {
+    var box = el("div", "note drv-pending");
+    box.appendChild(el("strong", "", "Payout account change on hold"));
+    box.appendChild(el("p", "", p.bank_name + " " + p.account_number + " · " + p.account_name + " becomes your payout account on " + fmtWhen(p.activates_at) + ". Payouts are paused until then."));
+    box.appendChild(el("p", "muted small", "Not you? Cancel it now, then change your password."));
+    var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+    var cancel = el("button", "ghost", "Cancel this change"); cancel.type = "button";
+    cancel.addEventListener("click", function () {
+      cancel.disabled = true; setMsg(m, "Cancelling…", "");
+      api("/bank/account/pending", { method: "POST" }).then(function (r) {
+        if (r.status === 200) onDone(); else { cancel.disabled = false; setMsg(m, dFail(r, "Could not cancel the change."), "err"); }
+      }).catch(function () { cancel.disabled = false; setMsg(m, "Network problem. Try again.", "err"); });
+    });
+    box.append(cancel, m); return box;
   }
 
   // Withdraw: amount, then a review step, then one explicit confirmation.
@@ -3060,10 +3087,12 @@
       card.appendChild(bankRow);
       var actions = el("div", "driver-actions");
       var again = function () { renderPayouts(box); };
-      if (!info.bank) { var add = el("button", "primary", "Add bank account"); add.type = "button"; add.addEventListener("click", function () { openBankSheet(null, again); }); actions.appendChild(add); }
+      var held = info.bank_change_pending;
+      if (held) card.appendChild(pendingBox(held, again));
+      if (!info.bank) { var add = el("button", "primary", held ? "Use a different account" : "Add bank account"); add.type = "button"; add.addEventListener("click", function () { openBankSheet(null, again); }); actions.appendChild(add); }
       else {
         var w = el("button", "primary", "Withdraw"); w.type = "button";
-        var why = !info.enabled ? "Payouts are paused for now." : info.has_pending ? "You have a payout waiting for approval. You can request another once it is paid." : info.balance < info.min_amount ? "You need at least " + dMoney(info.min_amount, cur) + " to withdraw." : "";
+        var why = !info.enabled ? "Payouts are paused for now." : held ? "Payouts are paused while your new payout account is on hold." : info.has_pending ? "You have a payout waiting for approval. You can request another once it is paid." : info.balance < info.min_amount ? "You need at least " + dMoney(info.min_amount, cur) + " to withdraw." : "";
         w.disabled = !!why; w.addEventListener("click", function () { openPayoutSheet(info, again); });
         var ch = el("button", "ghost", "Change account"); ch.type = "button"; ch.addEventListener("click", function () { openBankSheet({ bank_name: info.bank.bank_name, account_number: info.bank.account_number, account_name: info.bank.account_name }, again); });
         actions.append(w, ch); if (why) card.appendChild(el("p", "note", why));
@@ -3088,7 +3117,9 @@
       if (r.status !== 200) return; var b = r.body && r.body.data, card = el("article", "history-item");
       card.appendChild(el("strong", "", "Payout account"));
       card.appendChild(el("p", b ? "" : "muted", b ? b.bank_name + " " + maskAcct(b.account_number) + " · " + b.account_name + (b.verified ? " · checked with the bank" : "") : "No bank account added yet."));
-      var btn = el("button", b ? "ghost" : "primary", b ? "Change account" : "Add bank account"); btn.type = "button";
+      var held = r.body && r.body.pending;
+      if (held) card.appendChild(pendingBox(held, renderDriverBank));
+      var btn = el("button", b ? "ghost" : "primary", held ? "Use a different account" : b ? "Change account" : "Add bank account"); btn.type = "button";
       btn.addEventListener("click", function () { openBankSheet(b, renderDriverBank); }); card.appendChild(btn); box.appendChild(card);
     }).catch(function () {});
   }
