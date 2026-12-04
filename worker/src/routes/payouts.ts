@@ -5,6 +5,7 @@ import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { audit, guard } from "../lib/permissions";
 import { InsufficientFunds, postToWallet, toMoney } from "../lib/wallet";
 import { readBody, validationFailed } from "../lib/legacy";
+import { alertBankChange, applyDueBankChange, pendingChange, waitText } from "../lib/bank-protection";
 
 export const payoutRoutes = new Hono<AppEnv>();
 export const adminPayoutRoutes = new Hono<AppEnv>();
@@ -27,6 +28,10 @@ payoutRoutes.post("/save-withdrawrequest", withDb, requireWebOrBearer, async (c)
   const amount = toMoney(b.amount);
   if (!amount) return validationFailed(c, { amount: ["Enter an amount."] });
   if (Number(amount) < settings.min_amount) return validationFailed(c, { amount: [`The smallest payout is ${settings.min_amount.toLocaleString("en-NG")}.`] });
+  // A new payout account that is still on hold pauses payouts, so a changed account cannot be cashed out at once.
+  await applyDueBankChange(db, me.id, c.env);
+  const waiting = await pendingChange(db, me.id);
+  if (waiting) return c.json({ status: false, message: `Your payout account change is still on hold. Payouts are paused for ${waitText(waiting.activates_at)}. If you did not make this change, cancel it in Payout account.` }, 409);
   const bank = (await db.query("select bank_name, bank_code, account_number, account_holder_name from app.user_bank_accounts where user_id = $1", [me.id])).rows[0];
   if (!bank?.account_number) return c.json({ status: false, message: "Add your bank details first (menu → Bank info)." }, 422);
 
@@ -74,9 +79,19 @@ adminPayoutRoutes.get("/admin/payouts", ...guard("payout list"), async (c) => {
   const status = ["pending", "paid", "declined"].includes(String(c.req.query("status"))) ? String(c.req.query("status")) : "pending";
   const page = Math.max(Number(c.req.query("page")) || 1, 1);
   const total = (await db.query("select count(*)::int n from app.withdraw_requests where status = $1", [status])).rows[0].n;
-  const rows = (await db.query(
-    `select w.id, w.amount, w.currency, w.status, w.bank_name, w.account_number, w.account_name, w.admin_note, w.created_at, w.processed_at, u.display_name as driver, u.username
-       from app.withdraw_requests w join app.users u on u.id = w.user_id where w.status = $1 order by w.id desc limit 30 offset $2`, [status, (page - 1) * 30])).rows;
+  const base = `select w.id, w.user_id, w.amount, w.currency, w.status, w.bank_name, w.account_number, w.account_name, w.admin_note, w.created_at, w.processed_at, u.display_name as driver, u.username`;
+  const from = `from app.withdraw_requests w join app.users u on u.id = w.user_id where w.status = $1 order by w.id desc limit 30 offset $2`;
+  let rows: Record<string, unknown>[];
+  try {
+    // Flags that help the person paying: was the account changed just before this request, and was the name checked with the bank?
+    rows = (await db.query(
+      `${base},
+         exists (select 1 from app.bank_account_changes ch where ch.user_id = w.user_id and ch.status = 'applied' and ch.applied_at > w.created_at - interval '7 days') as bank_recently_changed,
+         coalesce((select not b.verified from app.user_bank_accounts b where b.user_id = w.user_id), false) as bank_name_unverified
+       ${from}`, [status, (page - 1) * 30])).rows;
+  } catch {
+    rows = (await db.query(`${base} ${from}`, [status, (page - 1) * 30])).rows; // protection tables not installed yet
+  }
   return c.json({ settings: await getPayoutSettings(db), data: rows, pagination: { page, total_pages: Math.max(Math.ceil(total / 30), 1), total } });
 });
 
@@ -87,6 +102,33 @@ adminPayoutRoutes.put("/admin/payouts/settings", ...guard("payout edit"), async 
   await c.get("db").query("insert into app.settings (key, value) values ('payouts', $1::jsonb) on conflict (key) do update set value = excluded.value", [JSON.stringify({ enabled: b.enabled !== false, min_amount: min })]);
   await audit(c, "payout_settings", "payouts", { enabled: b.enabled !== false, min_amount: min });
   return c.json({ message: "Saved" });
+});
+
+/** A driver's payout-account change history (newest first), for support. Account numbers are masked. */
+adminPayoutRoutes.get("/admin/bank-changes", ...guard("payout list"), async (c) => {
+  const userId = Number(c.req.query("user_id"));
+  if (!Number.isInteger(userId) || userId <= 0) return validationFailed(c, { user_id: ["Choose a driver."] });
+  const rows = (await c.get("db").query(
+    `select id, status, bank_name, '••••' || right(account_number, 4) as account_number, account_name, verified, previous_last4,
+            requested_at, activates_at, applied_at, cancelled_at, cancel_reason, ip
+       from app.bank_account_changes where user_id = $1 order by id desc limit 50`, [userId])).rows;
+  return c.json({ data: rows });
+});
+
+/** Stop a waiting change, for example when a driver reports it was not them. The saved account stays as it was. */
+adminPayoutRoutes.post("/admin/bank-changes/:id/cancel", ...guard("payout edit"), async (c) => {
+  const db = c.get("db");
+  const id = Number(c.req.param("id"));
+  const b = await readBody(c);
+  const note = String(b.note ?? "").trim().slice(0, 200);
+  if (!note) return validationFailed(c, { note: ["Say why you are cancelling it."] });
+  const r = (await db.query(
+    "update app.bank_account_changes set status = 'cancelled', cancelled_at = now(), cancel_reason = $2 where id = $1 and status = 'pending' returning user_id, bank_name, account_number",
+    [id, `cancelled by support: ${note}`])).rows[0];
+  if (!r) return c.json({ message: "That change is not waiting any more." }, 409);
+  await audit(c, "bank_change_cancel", String(id), { user_id: Number(r.user_id) });
+  try { c.executionCtx.waitUntil(alertBankChange(db, c.env, Number(r.user_id), { kind: "cancelled", bankName: String(r.bank_name), accountNumber: String(r.account_number) })); } catch { /* no execution context */ }
+  return c.json({ message: "Change cancelled. The driver was told." });
 });
 
 /** Mark paid (you sent the money) or decline (the amount goes back to the driver's wallet). */
