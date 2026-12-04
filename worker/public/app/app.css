@@ -490,3 +490,17 @@ body.sheet-open { overflow:hidden; }
 .drv-toggle { display:flex; gap:.75rem; align-items:flex-start; margin:.75rem 0; }
 .drv-toggle input { width:1.3rem; height:1.3rem; margin-top:.15rem; flex:none; }
 .drv-toggle small { display:block; color:var(--ink-mute); }
+
+/* ===== Driver payouts, bank, documents ===== */
+.drv-bank { display:grid; gap:.6rem; }
+.drv-resolved { margin:0; padding:.55rem .75rem; border-radius:var(--radius); background:var(--warm); font-weight:600; font-size:.9rem; }
+.drv-amount { font:700 1.6rem var(--font-display); text-align:center; }
+.drv-payout-box { margin:.75rem 0; }
+.drv-chip { display:inline-block; padding:.15rem .55rem; border-radius:999px; font-size:.75rem; font-weight:700; background:var(--warm); color:var(--ink-soft); white-space:nowrap; }
+.drv-chip.paid, .drv-chip.approved { background:#e3f4e8; color:#1c6b3a; }
+.drv-chip.declined, .drv-chip.rejected, .drv-chip.missing { background:#fde7e3; color:var(--drop-red-deep); }
+.drv-pay-when { color:var(--ink-mute); font-weight:400; }
+.drv-doc { padding:.6rem 0; border-top:1px solid var(--line); }
+.drv-doc .driver-actions { margin-top:.4rem; }
+.drv-doc .driver-actions button { width:auto; }
+.drv-doc-img { max-width:100%; border-radius:var(--radius); }

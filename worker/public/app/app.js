@@ -1061,6 +1061,7 @@
     options = options || {};
     options.credentials = "same-origin";
     options.headers = Object.assign({}, options.headers || {}, authedHeaders());
+    if (options.contentType) { options.headers["Content-Type"] = options.contentType; delete options.contentType; }
     return fetch("/api" + path, options).then(function (res) {
       return readJson(res).then(function (body) {
         if (res.status === 401) {
@@ -1396,7 +1397,7 @@
       $("driverApp").hidden = true;
     }
     if (screen === "profile") {
-      if (driverMode) { renderDriverVehicle(); renderDriverPrefs(); }
+      if (driverMode) { renderDriverVehicle(); renderDriverPrefs(); renderDriverBank(); renderDriverDocs(); }
       var target = driverMode ? $("driverProfileContent") : $("passengerProfileContent");
       target.innerHTML = "";
       var photoBox = document.createElement("div");
@@ -2672,6 +2673,7 @@
     var root = $("driverWalletContent"); root.innerHTML = "";
     var bal = el("div", "wallet-card"); bal.append(el("p", "muted small", "Driver wallet balance"), el("p", "wallet-balance", "…"));
     root.appendChild(bal);
+    var payBox = el("div", "drv-payout-box"); root.appendChild(payBox); renderPayouts(payBox);
     api("/driver/status").then(function (r) { var w = (r.body && r.body.wallet) || {}; bal.querySelector(".wallet-balance").textContent = dMoney(w.balance); bal.appendChild(el("p", "muted small", "Minimum to go online: " + dMoney(w.minimum))); }).catch(function () { bal.querySelector(".wallet-balance").textContent = "—"; });
     var tabs = el("div", "pax-chips drv-tabs"); tabs.setAttribute("role", "tablist");
     [["today", "Today"], ["week", "This week"], ["report", "Date range"]].forEach(function (t) {
@@ -2715,7 +2717,7 @@
       card.append(el("strong", "", "Your vehicle"), el("p", "", [b.service_name, v.color, v.model, v.year].filter(Boolean).join(" · ") || "No vehicle details yet."));
       if (v.plate) card.appendChild(el("p", "muted small", "Plate: " + v.plate));
       if (b.referral_code) card.appendChild(el("p", "muted small", "Referral code: " + b.referral_code));
-      if (b.documents_requested) card.appendChild(el("p", "note", "DROP has asked for " + b.documents_requested + " updated document" + (b.documents_requested === 1 ? "" : "s") + ". Upload them in the mobile app."));
+      if (b.documents_requested) card.appendChild(el("p", "note", "DROP has asked for " + b.documents_requested + " updated document" + (b.documents_requested === 1 ? "" : "s") + ". Upload them under Documents below."));
       box.appendChild(card);
     }).catch(function () {});
   }
@@ -2926,6 +2928,237 @@
       row("Standard ride requests", "Passengers who pay the normal fare.", "accepts_standard");
       if (p.bidding_available) row("Passenger fare offers", "Passengers who propose their own price. You can accept, counter or decline.", "accepts_bids");
       card.appendChild(m); box.appendChild(card);
+    }).catch(function () {});
+  }
+
+  // ===== Driver stage 3: bank account, payouts, documents, vehicle =====
+  var banksCache = null, MAX_UPLOAD = 5 * 1024 * 1024;
+  var DOC_STATUS = { approved: "Approved", pending: "Waiting for review", rejected: "Rejected", missing: "Not uploaded" };
+  var PAYOUT_STATUS = { pending: "Waiting for approval", paid: "Paid", declined: "Declined" };
+  function maskAcct(n) { return "••••••" + String(n || "").slice(-4); }
+  function loadBanks() {
+    if (banksCache) return Promise.resolve(banksCache);
+    return api("/banks").then(function (r) { banksCache = (r.body && r.body.data) || []; return banksCache; });
+  }
+  function sheetClose(host) { var b = el("button", "ghost", "Close"); b.type = "button"; b.addEventListener("click", closeTripSheet); host.appendChild(b); return b; }
+
+  // Bank account form: pick the bank, type the number, check the name, then save.
+  function bankForm(host, current, onSaved) {
+    var form = el("form", "drv-bank"); form.noValidate = true;
+    var sel = document.createElement("select"); sel.setAttribute("aria-label", "Bank");
+    var acct = document.createElement("input"); acct.type = "text"; acct.inputMode = "numeric"; acct.maxLength = 10; acct.autocomplete = "off"; acct.placeholder = "10-digit account number"; acct.setAttribute("aria-label", "Account number");
+    if (current && current.account_number) acct.value = current.account_number;
+    var nameBox = el("div", "drv-bank-name"); nameBox.hidden = true;
+    var nameInput = document.createElement("input"); nameInput.type = "text"; nameInput.maxLength = 120; nameInput.placeholder = "Account name"; nameInput.setAttribute("aria-label", "Account name"); nameInput.hidden = true;
+    var resolved = el("p", "drv-resolved", ""); resolved.hidden = true;
+    var check = el("button", "primary", "Check account"); check.type = "submit";
+    var save = el("button", "primary", "Save this account"); save.type = "button"; save.hidden = true;
+    var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+    var state = { code: "", number: "", ready: false };
+    function reset() { state.ready = false; save.hidden = true; resolved.hidden = true; nameInput.hidden = true; check.hidden = false; }
+    sel.addEventListener("change", reset); acct.addEventListener("input", function () { acct.value = acct.value.replace(/\D/g, "").slice(0, 10); reset(); });
+    sel.appendChild(Object.assign(document.createElement("option"), { value: "", textContent: "Loading banks…" }));
+    loadBanks().then(function (list) {
+      sel.textContent = ""; sel.appendChild(Object.assign(document.createElement("option"), { value: "", textContent: "Choose your bank" }));
+      list.forEach(function (b) { sel.appendChild(Object.assign(document.createElement("option"), { value: b.code, textContent: b.name })); });
+      if (current && current.bank_code) sel.value = current.bank_code;
+    }).catch(function () { setMsg(m, "Could not load the bank list.", "err"); });
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      if (!sel.value) { setMsg(m, "Choose your bank.", "err"); return; }
+      if (!/^\d{10}$/.test(acct.value)) { setMsg(m, "Enter the 10-digit account number.", "err"); return; }
+      check.disabled = true; setMsg(m, "Checking…", "");
+      api("/bank/resolve", { method: "POST", body: JSON.stringify({ bank_code: sel.value, account_number: acct.value }) }).then(function (r) {
+        check.disabled = false; var b = r.body || {};
+        if (r.status !== 200) { setMsg(m, dFail(r, "Could not check this account."), "err"); return; }
+        state.code = sel.value; state.number = acct.value; state.ready = true; setMsg(m, "", "");
+        if (b.resolved) { resolved.hidden = false; resolved.textContent = "Account name: " + b.account_name; state.name = b.account_name; nameInput.hidden = true; }
+        else if (b.reason === "not_found") { state.ready = false; setMsg(m, "We could not find this account. Check the bank and number.", "err"); return; }
+        else { state.name = ""; resolved.hidden = false; resolved.textContent = "We cannot look up the name automatically. Type it exactly as your bank shows it."; nameInput.hidden = false; nameInput.value = (current && current.account_name) || ""; }
+        check.hidden = true; save.hidden = false;
+      }).catch(function () { check.disabled = false; setMsg(m, "Network problem. Try again.", "err"); });
+    });
+    save.addEventListener("click", function () {
+      if (!state.ready) return;
+      var body = { bank_code: state.code, account_number: state.number };
+      if (!state.name) { body.account_name = nameInput.value.trim(); if (!body.account_name) { setMsg(m, "Enter the account name.", "err"); return; } }
+      save.disabled = true;
+      api("/bank/account", { method: "PUT", body: JSON.stringify(body) }).then(function (r) {
+        save.disabled = false;
+        if (r.status === 200 && r.body && r.body.data) onSaved(r.body.data); else setMsg(m, dFail(r, "Could not save the account."), "err");
+      }).catch(function () { save.disabled = false; setMsg(m, "Network problem. Try again.", "err"); });
+    });
+    form.append(sel, acct, resolved, nameInput, check, save, m); host.appendChild(form);
+  }
+  function openBankSheet(current, done) {
+    openTripSheet(function (host) {
+      host.appendChild(sheetTitle(current ? "Change payout account" : "Add payout account"));
+      host.appendChild(el("p", "muted", "Payouts are sent to this account. Make sure it is yours and the name matches your bank records."));
+      bankForm(host, current, function (data) { closeTripSheet(); done(data); });
+      sheetClose(host);
+    });
+  }
+
+  // Withdraw: amount, then a review step, then one explicit confirmation.
+  function openPayoutSheet(info, done) {
+    var busy = false;
+    openTripSheet(function (host) {
+      host.appendChild(sheetTitle("Withdraw to your bank"));
+      var body = el("div"); host.appendChild(body);
+      function amountStep(prefill) {
+        body.textContent = "";
+        body.appendChild(el("p", "muted", "Available: " + dMoney(info.balance, { code: info.currency }) + " · Smallest payout: " + dMoney(info.min_amount, { code: info.currency })));
+        var f = el("form", "drv-code"); f.noValidate = true;
+        var inp = document.createElement("input"); inp.type = "text"; inp.inputMode = "decimal"; inp.placeholder = "Amount"; inp.setAttribute("aria-label", "Amount to withdraw"); inp.value = prefill || ""; inp.className = "drv-amount";
+        inp.addEventListener("input", function () { inp.value = inp.value.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1"); });
+        var all = el("button", "ghost small", "Withdraw all"); all.type = "button"; all.addEventListener("click", function () { inp.value = String(Math.floor(info.balance * 100) / 100); });
+        var go = el("button", "primary", "Continue"); go.type = "submit"; var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+        f.append(inp, all, go, m); body.appendChild(f);
+        f.addEventListener("submit", function (ev) {
+          ev.preventDefault(); var v = Math.round(Number(inp.value) * 100) / 100;
+          if (!(v > 0)) { setMsg(m, "Enter the amount.", "err"); return; }
+          if (v < info.min_amount) { setMsg(m, "The smallest payout is " + dMoney(info.min_amount, { code: info.currency }) + ".", "err"); return; }
+          if (v > info.balance) { setMsg(m, "That is more than your balance.", "err"); return; }
+          reviewStep(v);
+        });
+        inp.focus();
+      }
+      function reviewStep(v) {
+        body.textContent = "";
+        body.appendChild(el("h3", "", "Check before you confirm"));
+        [["Amount", dMoney(v, { code: info.currency })], ["Bank", info.bank.bank_name], ["Account number", info.bank.account_number], ["Account name", info.bank.account_name]].forEach(function (r) {
+          var row = el("div", "drv-line"); row.append(el("span", "", r[0]), el("strong", "", r[1])); body.appendChild(row);
+        });
+        body.appendChild(el("p", "note", "This amount leaves your wallet now. DROP pays it to this account after approval. If it is declined, the money returns to your wallet."));
+        var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+        var actions = el("div", "driver-actions");
+        var ok = el("button", "primary", "Send payout request"); ok.type = "button";
+        var back = el("button", "ghost", "Back"); back.type = "button"; back.addEventListener("click", function () { if (!busy) amountStep(String(v)); });
+        ok.addEventListener("click", function () {
+          if (busy) return; busy = true; sheetLocked = true; ok.disabled = true; back.disabled = true; setMsg(m, "Sending…", "");
+          api("/save-withdrawrequest", { method: "POST", body: JSON.stringify({ amount: v }) }).then(function (r) {
+            busy = false; sheetLocked = false;
+            if (r.status === 200 && r.body && r.body.status) { doneStep(r.body.message || "Payout requested."); done(); }
+            else { setMsg(m, dFail(r, "The request did not go through."), "err"); ok.disabled = false; back.disabled = false; }
+          }).catch(function () { busy = false; sheetLocked = false; setMsg(m, "Network problem. Check your payout history before trying again.", "err"); back.disabled = false; });
+        });
+        actions.append(ok, back); body.append(actions, m);
+      }
+      function doneStep(text) { body.textContent = ""; body.appendChild(el("h3", "", "Request sent")); body.appendChild(el("p", "", text)); }
+      amountStep(""); sheetClose(host);
+    });
+  }
+  function renderPayouts(box) {
+    box.textContent = "";
+    api("/driver/payouts").then(function (r) {
+      var info = r.body; if (r.status !== 200 || !info) return;
+      var cur = { code: info.currency }, card = el("article", "history-item drv-payout");
+      card.appendChild(el("strong", "", "Payouts"));
+      card.appendChild(el("p", "", "Available to withdraw: " + dMoney(info.balance, cur)));
+      var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+      var bankRow = el("p", "muted small", info.bank ? "Paid to " + info.bank.bank_name + " " + maskAcct(info.bank.account_number) + " · " + info.bank.account_name : "No bank account added yet.");
+      card.appendChild(bankRow);
+      var actions = el("div", "driver-actions");
+      var again = function () { renderPayouts(box); };
+      if (!info.bank) { var add = el("button", "primary", "Add bank account"); add.type = "button"; add.addEventListener("click", function () { openBankSheet(null, again); }); actions.appendChild(add); }
+      else {
+        var w = el("button", "primary", "Withdraw"); w.type = "button";
+        var why = !info.enabled ? "Payouts are paused for now." : info.has_pending ? "You have a payout waiting for approval. You can request another once it is paid." : info.balance < info.min_amount ? "You need at least " + dMoney(info.min_amount, cur) + " to withdraw." : "";
+        w.disabled = !!why; w.addEventListener("click", function () { openPayoutSheet(info, again); });
+        var ch = el("button", "ghost", "Change account"); ch.type = "button"; ch.addEventListener("click", function () { openBankSheet({ bank_name: info.bank.bank_name, account_number: info.bank.account_number, account_name: info.bank.account_name }, again); });
+        actions.append(w, ch); if (why) card.appendChild(el("p", "note", why));
+      }
+      card.append(actions, m);
+      if (info.history && info.history.length) {
+        card.appendChild(el("h4", "drv-sub", "Recent payouts"));
+        info.history.forEach(function (h) {
+          var row = el("div", "drv-line"), left = el("span", "", ""), when = new Date(h.created_at).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+          left.append(el("strong", "", dMoney(h.amount, { code: h.currency })), el("small", "drv-pay-when", " " + when));
+          var chip = el("span", "drv-chip " + h.status, PAYOUT_STATUS[h.status] || h.status_text || h.status); row.append(left, chip); card.appendChild(row);
+        });
+      }
+      box.appendChild(card);
+    }).catch(function () {});
+  }
+
+  // Profile: payout account card.
+  function renderDriverBank() {
+    var box = $("driverBank"); if (!box) return; box.textContent = "";
+    api("/bank/account").then(function (r) {
+      if (r.status !== 200) return; var b = r.body && r.body.data, card = el("article", "history-item");
+      card.appendChild(el("strong", "", "Payout account"));
+      card.appendChild(el("p", b ? "" : "muted", b ? b.bank_name + " " + maskAcct(b.account_number) + " · " + b.account_name + (b.verified ? " · checked with the bank" : "") : "No bank account added yet."));
+      var btn = el("button", b ? "ghost" : "primary", b ? "Change account" : "Add bank account"); btn.type = "button";
+      btn.addEventListener("click", function () { openBankSheet(b, renderDriverBank); }); card.appendChild(btn); box.appendChild(card);
+    }).catch(function () {});
+  }
+
+  // Profile: vehicle and documents.
+  function viewDriverDoc(d) {
+    openTripSheet(function (host) {
+      host.appendChild(sheetTitle(d.name)); var slot = el("p", "muted", "Loading…"); host.appendChild(slot);
+      fetch("/api/driver/documents/" + d.document_id + "/file", { credentials: "same-origin" }).then(function (res) {
+        if (!res.ok) throw new Error("none"); var type = res.headers.get("content-type") || "";
+        return res.blob().then(function (blob) { return { blob: blob, type: type }; });
+      }).then(function (f) {
+        var url = URL.createObjectURL(f.blob); sheetCleanup = function () { URL.revokeObjectURL(url); };
+        slot.textContent = "";
+        if (/^image\//.test(f.type)) { var img = document.createElement("img"); img.src = url; img.alt = d.name; img.className = "drv-doc-img"; slot.appendChild(img); }
+        else { var a = el("a", "button-link", "Open the file"); a.href = url; a.target = "_blank"; a.rel = "noopener"; slot.appendChild(a); }
+      }).catch(function () { slot.textContent = "Could not load this file."; });
+      sheetClose(host);
+    });
+  }
+  function openDocUpload(d, done) {
+    openTripSheet(function (host) {
+      host.appendChild(sheetTitle((d.uploaded ? "Replace " : "Upload ") + d.name));
+      if (d.request_note) host.appendChild(el("p", "note", "DROP says: " + d.request_note));
+      host.appendChild(el("p", "muted", "A clear photo or PDF, up to 5 MB. DROP reviews it before it counts."));
+      var f = el("form", "drv-extra-form"); f.noValidate = true;
+      var file = document.createElement("input"); file.type = "file"; file.accept = "image/jpeg,image/png,image/webp,application/pdf"; file.setAttribute("aria-label", "Choose file");
+      var exp = null;
+      if (d.has_expiry_date) { exp = document.createElement("input"); exp.type = "date"; exp.setAttribute("aria-label", "Expiry date"); exp.min = new Date(Date.now() + 86400000).toISOString().slice(0, 10); if (d.expire_date) exp.value = ""; f.appendChild(el("label", "muted small", "Expiry date on the document")); }
+      var go = el("button", "primary", "Upload"); go.type = "submit"; var m = el("p", "msg", ""); m.setAttribute("aria-live", "polite");
+      f.append(file); if (exp) f.appendChild(exp); f.append(go, m); host.appendChild(f);
+      f.addEventListener("submit", function (ev) {
+        ev.preventDefault(); var pick = file.files && file.files[0];
+        if (!pick) { setMsg(m, "Choose a file.", "err"); return; }
+        if (pick.size > MAX_UPLOAD) { setMsg(m, "That file is too large (5 MB maximum).", "err"); return; }
+        if (exp && !exp.value) { setMsg(m, "Enter the expiry date.", "err"); return; }
+        go.disabled = true; setMsg(m, "Uploading…", "");
+        api("/driver/documents/" + d.document_id + (exp ? "?expire_date=" + encodeURIComponent(exp.value) : ""), { method: "PUT", body: pick, contentType: pick.type || "application/octet-stream" }).then(function (r) {
+          go.disabled = false;
+          if (r.status === 200) { closeTripSheet(); done(); } else setMsg(m, dFail(r, "Could not upload the file."), "err");
+        }).catch(function () { go.disabled = false; setMsg(m, "Network problem. Try again.", "err"); });
+      });
+      sheetClose(host);
+    });
+  }
+  function renderDriverDocs() {
+    var box = $("driverDocs"); if (!box) return; box.textContent = "";
+    api("/driver/application").then(function (r) {
+      var a = r.body; if (r.status !== 200 || !a) return;
+      if (a.vehicle && a.status && a.status !== "not_started" && !a.editable) {
+        var v = a.vehicle, vc = el("article", "history-item");
+        vc.append(el("strong", "", "Vehicle details"), el("p", "", [v.make, v.model, v.year, v.colour].filter(Boolean).join(" · ")), el("p", "muted small", "Plate " + (v.plate || "—") + " · " + (v.seats || "—") + " seats"));
+        vc.appendChild(el("p", "note", "These details are locked because your driver account is approved. To change your vehicle, contact DROP support."));
+        box.appendChild(vc);
+      }
+      var docs = a.documents || []; if (!docs.length) return;
+      var card = el("article", "history-item"); card.appendChild(el("strong", "", "Documents"));
+      if (a.documents_requested) card.appendChild(el("p", "note", "DROP has asked you to upload " + a.documents_requested + " updated document" + (a.documents_requested === 1 ? "" : "s") + "."));
+      docs.forEach(function (d) {
+        var row = el("div", "drv-doc"), top = el("div", "drv-line");
+        top.append(el("strong", "", d.name + (d.required ? "" : " (optional)")), el("span", "drv-chip " + d.status, DOC_STATUS[d.status] || d.status)); row.appendChild(top);
+        var bits = []; if (d.expire_date) bits.push("Expires " + d.expire_date); if (d.note && d.status === "rejected") bits.push("Reason: " + d.note); if (d.requested && d.request_note) bits.push("DROP asks: " + d.request_note);
+        if (bits.length) row.appendChild(el("p", "muted small", bits.join(" · ")));
+        var acts = el("div", "driver-actions");
+        if (d.uploaded) { var vb = el("button", "ghost small", "View"); vb.type = "button"; vb.addEventListener("click", function () { viewDriverDoc(d); }); acts.appendChild(vb); }
+        if (d.requested || a.editable) { var ub = el("button", d.requested ? "primary small" : "ghost small", d.uploaded ? "Replace" : "Upload"); ub.type = "button"; ub.addEventListener("click", function () { openDocUpload(d, renderDriverDocs); }); acts.appendChild(ub); }
+        row.appendChild(acts); card.appendChild(row);
+      });
+      if (!a.editable && !a.documents_requested) card.appendChild(el("p", "muted small", "You can upload a new file here when DROP asks for an updated document."));
+      box.appendChild(card);
     }).catch(function () {});
   }
 
