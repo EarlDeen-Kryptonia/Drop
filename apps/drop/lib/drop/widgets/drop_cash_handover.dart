@@ -155,7 +155,7 @@ class _DropCashCollectPanelState extends State<DropCashCollectPanel> {
         style: ElevatedButton.styleFrom(backgroundColor: DropColors.primary, foregroundColor: Theme.of(context).colorScheme.onPrimary, minimumSize: const Size.fromHeight(54), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
         onPressed: _busy ? null : _confirm,
         child: _busy
-            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Theme.of(context).colorScheme.onPrimary))
+            ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Theme.of(context).colorScheme.onPrimary))
             : Text(_error == null ? 'Cash collected' : 'Try again', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
       ),
       TextButton(onPressed: _busy ? null : widget.onFinished, child: const Text('Confirm later')),
