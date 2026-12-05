@@ -62,7 +62,7 @@ class _DropSuccessBurstState extends State<DropSuccessBurst> with SingleTickerPr
                   width: widget.size,
                   height: widget.size,
                   decoration: BoxDecoration(color: DropColors.success, shape: BoxShape.circle, boxShadow: [BoxShadow(color: DropColors.success.withValues(alpha: 0.35), blurRadius: 24, spreadRadius: 2)]),
-                  child: Icon(Icons.check_rounded, color: Colors.white, size: widget.size * 0.62),
+                  child: Icon(Icons.check_rounded, color: Theme.of(context).colorScheme.onPrimary, size: widget.size * 0.62),
                 ),
               ),
             ]);
@@ -127,7 +127,7 @@ class _DropCashCollectPanelState extends State<DropCashCollectPanel> {
         Text('${widget.amountText} received. Your passenger has been told.', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: DropColors.mutedText(context))),
         const SizedBox(height: 14),
         ElevatedButton(
-          style: ElevatedButton.styleFrom(backgroundColor: DropColors.success, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+          style: ElevatedButton.styleFrom(backgroundColor: DropColors.success, foregroundColor: Theme.of(context).colorScheme.onPrimary, minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
           onPressed: () { _timer?.cancel(); widget.onFinished(); },
           child: const Text('Done', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
         ),
@@ -152,10 +152,10 @@ class _DropCashCollectPanelState extends State<DropCashCollectPanel> {
       if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, key: const Key('cash-error'), style: const TextStyle(color: Colors.red, fontSize: 13))),
       const SizedBox(height: 12),
       ElevatedButton(
-        style: ElevatedButton.styleFrom(backgroundColor: DropColors.primary, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(54), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+        style: ElevatedButton.styleFrom(backgroundColor: DropColors.primary, foregroundColor: Theme.of(context).colorScheme.onPrimary, minimumSize: const Size.fromHeight(54), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
         onPressed: _busy ? null : _confirm,
         child: _busy
-            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Theme.of(context).colorScheme.onPrimary))
             : Text(_error == null ? 'Cash collected' : 'Try again', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
       ),
       TextButton(onPressed: _busy ? null : widget.onFinished, child: const Text('Confirm later')),
