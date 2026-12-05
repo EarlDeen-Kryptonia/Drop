@@ -1348,14 +1348,15 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
               ]),
             ],
             const SizedBox(height: 6),
-            DropScheduleRow(scheduledFor: scheduledFor, onNow: _rideNow, onPick: _chooseSchedule),
-            const SizedBox(height: 6),
             Wrap(spacing: 8, children: [
               for (final m in methods)
                 ChoiceChip(label: Text(m == 'cash' ? 'Cash' : (m == 'wallet' ? 'Wallet' : (m == 'card' ? 'Card' : m))), selected: payment == m, onSelected: (_) => setState(() => payment = m)),
             ]),
           ]),
         ),
+        const SizedBox(height: 8),
+        // Pinned here, not inside the scrolling list above, so it is always on screen without scrolling.
+        DropScheduleRow(scheduledFor: scheduledFor, onNow: _rideNow, onPick: _chooseSchedule),
         const SizedBox(height: 10),
         SizedBox(
           width: double.infinity,
