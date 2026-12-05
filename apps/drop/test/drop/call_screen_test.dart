@@ -79,4 +79,40 @@ void main() {
     expect(find.text('No answer'), findsOneWidget);
     expect(find.text('End call'), findsNothing);
   });
+
+  testWidgets('the page closes itself once the call is over, even though the person cannot back out of a live call', (tester) async {
+    final c = CallController(backend: _Backend())
+      ..phase = CallPhase.active
+      ..peerName = 'Ada Obi'
+      ..callId = 3;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) => Scaffold(body: Center(child: ElevatedButton(
+      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DropCallScreen(controller: c))),
+      child: const Text('Start'),
+    ))))));
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DropCallScreen), findsOneWidget);
+    // Back is refused while the call is live.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(DropCallScreen), findsOneWidget);
+    // The call finishes: it closes itself and the app is back.
+    c.phase = CallPhase.idle;
+    // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+    c.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.byType(DropCallScreen), findsNothing);
+    expect(find.text('Start'), findsOneWidget);
+  });
+
+  testWidgets('a call page opened after the call already ended closes at once', (tester) async {
+    final c = CallController(backend: _Backend())..phase = CallPhase.idle;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) => Scaffold(body: Center(child: ElevatedButton(
+      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DropCallScreen(controller: c))),
+      child: const Text('Start'),
+    ))))));
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DropCallScreen), findsNothing);
+  });
 }

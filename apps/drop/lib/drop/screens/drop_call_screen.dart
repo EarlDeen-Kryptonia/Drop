@@ -31,6 +31,8 @@ class _DropCallScreenState extends State<DropCallScreen> {
   void initState() {
     super.initState();
     _c.addListener(_changed);
+    // The call may already be over by the time this page is built; then there is nothing to show.
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _c.phase == CallPhase.idle) _leave(); });
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _c.phase == CallPhase.active) setState(() {});
     });
@@ -38,12 +40,25 @@ class _DropCallScreenState extends State<DropCallScreen> {
 
   void _changed() {
     if (!mounted) return;
-    if (_c.phase == CallPhase.idle && !_popped) {
-      _popped = true;
-      Navigator.of(context).maybePop();
+    if (_c.phase == CallPhase.idle) {
+      _leave();
       return;
     }
     setState(() {});
+  }
+
+  /// Closes this page for good. maybePop() would ask the PopScope below, which refuses every pop (so a person cannot
+  /// walk away from a live call), and the page would stay on screen after the call. pop() and removeRoute() do not ask.
+  void _leave() {
+    if (_popped || !mounted) return;
+    _popped = true;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    if (route.isCurrent) {
+      Navigator.of(context).pop();
+    } else {
+      route.navigator?.removeRoute(route);
+    }
   }
 
   @override
