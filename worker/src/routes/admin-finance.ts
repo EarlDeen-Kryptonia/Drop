@@ -153,7 +153,7 @@ adminFinanceRoutes.get("/admin/finance/summary", ...guard("finance list"), async
     platform_revenue: { total: revenue, from_trips: com, from_extras: extraCom, from_cancellation_fees: feeCom },
     driver_earnings: driverEarn,
     payment_method_breakdown: methods,
-    cash_payments: { trip_fares_paid_in_cash: cashRides, extras_paid_in_cash: sum(extras, "amount", (r) => r.paid_with === "cash"), note: "Collected by drivers. DROP does not record the cash handover; commission on cash trips is debited from the driver's wallet." },
+    cash_payments: { trip_fares_paid_in_cash: cashRides, extras_paid_in_cash: sum(extras, "amount", (r) => r.paid_with === "cash"), note: "Collected by drivers, who confirm the handover in the app. DROP does not hold this money; commission on cash trips is debited from the driver's wallet." },
     extra_charges: { count: extras.reduce((t, r) => t + n(r.n), 0), paid: sum(extras, "amount"), commission: extraCom, by_method: extras.map((r) => ({ currency: r.cur, paid_with: r.paid_with, count: n(r.n), amount: round2(r.amount) })) },
     cancellation_fees: { count: fees.reduce((t, r) => t + n(r.n), 0), charged: sum(fees, "charged"), platform_share: feeCom },
     refunds: refunds.map((r) => ({ currency: r.cur, what: r.what, count: n(r.n), amount: round2(r.amount) })),

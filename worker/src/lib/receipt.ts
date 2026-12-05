@@ -1,3 +1,4 @@
+import { cashView } from "./cash-handover";
 import { currencyInfo } from "./currency";
 import { extraName } from "./extras";
 
@@ -85,6 +86,7 @@ export function driverReceipt(r: Row, extras: Row[] = []) {
     earning: money(fare - commission),
     collect_cash: paidWith !== "wallet" || cashExtras > 0,
     cash_extras: money(cashExtras),
+    cash: cashView(r),
     rider_first_name: r.rider_first_name ?? null,
   };
 }

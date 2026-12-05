@@ -343,12 +343,13 @@ export async function delaySettings(db: Client): Promise<DelaySettings> {
 // ---------------------------------------------------------------------------------------------------------------------
 // Payment status as the platform can actually know it. Cash handover is not recorded by DROP, and it says so.
 // ---------------------------------------------------------------------------------------------------------------------
-export function paymentView(r: { status: string; payment_method: string; paid_with: string | null }, link: { status: string; gateway: string | null } | null) {
+export function paymentView(r: { status: string; payment_method: string; paid_with: string | null; cash_collected_at?: unknown }, link: { status: string; gateway: string | null } | null) {
   const done = r.status === "completed";
   if (r.status === "cancelled" || r.status === "expired") return { method: r.payment_method, status: "not_charged", label: "Not charged", note: "The ride did not complete." };
   if (done && r.paid_with === "wallet") return { method: r.payment_method, status: "paid_wallet", label: "Paid from wallet", note: null };
   if (done && r.paid_with === "card") return { method: r.payment_method, status: "paid_card", label: "Paid by card", note: null };
-  if (done && r.paid_with === "cash") return { method: r.payment_method, status: "cash_with_driver", label: r.payment_method === "wallet" ? "Cash (wallet could not cover it)" : "Cash paid to driver", note: "DROP does not record the cash handover." };
+  if (done && r.paid_with === "cash" && r.cash_collected_at) return { method: r.payment_method, status: "cash_collected", label: "Cash collected by driver (confirmed in the app)", note: null };
+  if (done && r.paid_with === "cash") return { method: r.payment_method, status: "cash_with_driver", label: r.payment_method === "wallet" ? "Cash (wallet could not cover it)" : "Cash paid to driver", note: "DROP does not record the cash handover until the driver confirms it in the app." };
   if (link?.status === "paid") return { method: r.payment_method, status: "paid_link", label: `Paid by payment link${link.gateway ? ` (${link.gateway})` : ""}`, note: null };
   if (link?.status === "pending") return { method: r.payment_method, status: "awaiting_payment", label: "Payment link sent, not paid yet", note: null };
   if (r.payment_method === "wallet") return { method: r.payment_method, status: "due_at_completion", label: "Wallet is charged when the trip completes", note: null };

@@ -284,6 +284,12 @@ class RideApi {
 
   static Future<Map<String, dynamic>> complete(int id) => _post('driver/rides/$id/complete');
 
+  /// Driver: confirm the cash fare was collected. The passenger's screen then shows "Cash paid".
+  static Future<Map<String, dynamic>> cashCollected(int id) => _post('driver/rides/$id/cash-collected');
+
+  /// Passenger: has the driver confirmed the cash for this finished trip?
+  static Future<Map<String, dynamic>> ridePayment(int id) => _get('ride/$id/payment');
+
   static Future<Map<String, dynamic>> driverCancel(int id) => _post('driver/rides/$id/cancel');
 
   static Future<Map<String, dynamic>> driverHistory() => _get('driver/rides/history');

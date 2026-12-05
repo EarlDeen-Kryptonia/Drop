@@ -16,6 +16,7 @@ import '../components/TripRoute.dart';
 import '../components/drawer_component.dart';
 import '../drop/services/drop_money.dart';
 import '../drop/services/drop_schedule.dart';
+import '../drop/widgets/drop_cash_handover.dart';
 import '../drop/widgets/drop_schedule_row.dart';
 import '../drop/widgets/drop_email_prompt.dart';
 import '../drop/widgets/drop_eta.dart';
@@ -112,6 +113,8 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
   Map<String, dynamic>? finished; // completed / cancelled / expired ride to show once
   int _stars = 0; // rating given for the finished ride
   bool _rated = false;
+  Timer? _cashPoll;
+  bool _cashCollected = false; // the driver confirmed the cash for the trip on screen
 
   @override
   void initState() {
@@ -211,6 +214,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     WidgetsBinding.instance.removeObserver(this);
     _live.dispose();
     _poll?.cancel();
+    _cashPoll?.cancel();
     _transferTimer?.cancel();
     _idle?.cancel();
     _search.dispose();
@@ -817,6 +821,34 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
       ride = null;
       phase = _Phase.done;
     });
+    _watchCash();
+  }
+
+  /// After a cash trip, ask the server every few seconds whether the driver has confirmed receiving the money, and flip the screen to "Cash paid".
+  void _watchCash() {
+    _cashPoll?.cancel();
+    final f = finished;
+    _cashCollected = false;
+    if (f == null || f['status'] != 'completed' || f['paid_with'] != 'cash') return;
+    if (_m(f['cash'])['state'] == 'collected') {
+      _cashCollected = true;
+      return;
+    }
+    final id = (f['id'] as num?)?.toInt();
+    if (id == null) return;
+    var ticks = 0;
+    _cashPoll = Timer.periodic(const Duration(seconds: 3), (t) async {
+      if (!mounted || ++ticks > 600) { t.cancel(); return; }
+      try {
+        final r = _m((await RideApi.ridePayment(id))['data']);
+        if (_m(r['cash'])['state'] == 'collected') {
+          t.cancel();
+          if (mounted) setState(() => _cashCollected = true);
+        }
+      } catch (_) {
+        // a missed check is fine, the next one will catch up
+      }
+    });
   }
 
   Future<void> _cancel() async {
@@ -904,6 +936,8 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
   }
 
   void _newRide() {
+    _cashPoll?.cancel();
+    _cashCollected = false;
     setState(() {
       _stars = 0;
       _rated = false;
@@ -1555,7 +1589,10 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
         if (done) Text(_money(f['fare'], f['currency']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
       ]),
       const SizedBox(height: 6),
-      Text(sub, style: TextStyle(color: DropTheme.muted)),
+      if (done && f['paid_with'] == 'cash')
+        DropCashPaidCard(collected: _cashCollected, amountText: _money(f['fare'], f['currency']))
+      else
+        Text(sub, style: TextStyle(color: DropTheme.muted)),
       if (done) ...[
         const SizedBox(height: 6),
         Text('${_m(f['pickup'])['address'] ?? ''}  →  ${_m(f['dropoff'])['address'] ?? ''}', style: TextStyle(color: DropTheme.muted, fontSize: 12)),

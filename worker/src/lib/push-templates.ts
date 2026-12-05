@@ -86,6 +86,7 @@ export const EVENTS: EventDef[] = [
   E("passenger.ride_started", "Ride started", "passenger", "ride", "Trip started", "Enjoy your ride."),
   E("passenger.stop_completed", "Stop completed", "passenger", "ride", "Stop completed", "Your driver finished a stop and is heading to the next one.", true, { fresh: true }),
   E("passenger.ride_completed", "Ride completed", "passenger", "ride", "Trip completed", "Fare {{fare}}. Thanks for riding with DROP."),
+  E("passenger.cash_paid", "Cash payment confirmed", "passenger", "payment", "Cash payment confirmed", "Your driver confirmed {{fare}} in cash. Thanks for riding with DROP."),
   E("passenger.ride_cancelled_by_driver", "Ride cancelled by driver", "passenger", "ride", "Driver cancelled", "Your driver cancelled. We are finding you another driver."),
   E("passenger.ride_cancelled_by_admin", "Ride cancelled by DROP Support", "passenger", "ride", "Ride cancelled by Drop Support", "Drop Support cancelled the ride booked on your behalf."),
   E("passenger.ride_booked_by_support", "Ride booked by DROP Support", "passenger", "booking", "Ride booked by Drop Support", "Drop Support has placed a ride request on your behalf."),
