@@ -12,6 +12,7 @@ import { extraTypes, extrasSettings } from "../lib/extras";
 import { chatUnread } from "../lib/chat";
 import { driverPickupFlags, issuePickupCode, pickupSettings, startAllowedSql, verifyPickup } from "../lib/pickup";
 import { completeRide } from "../lib/ride-settlement";
+import { cashState } from "../lib/cash-handover";
 import { canRelease, noteScheduled, overlaps, rideWhen, scheduledSettings } from "../lib/scheduled";
 import { deliveryPinPending, driverCourierView, verifyDeliveryPin } from "../lib/courier";
 import { pushLater, pushRideEvent } from "../lib/push";
@@ -375,6 +376,33 @@ driverRideRoutes.post("/driver/rides/:id/complete", ...mw, async (c) => {
   pushLater(c, pushRideEvent(c.get("db"), c.env, Number(done.rider_id), "completed", Number(done.id), { fare: done.fare, currency: done.currency }));
   pushLater(c, notifyEmail(c.get("db"), c.env, { key: "email.passenger.ride_receipt", userIds: [Number(done.rider_id)], rideId: Number(done.id) }));
   return c.json({ status: true, data: { id: Number(done.id), status: done.status, fare: Number(done.fare), commission: Number(done.commission), earning: Math.round((Number(done.fare) - Number(done.commission)) * 100) / 100, paid_with: done.paid_with, collect_cash: done.paid_with === "cash", stops } });
+});
+
+/**
+ * The driver confirms the cash fare was collected. Only the driver of a finished cash trip can do it, and doing it
+ * twice is harmless. The passenger is told by push and their screen follows on its own.
+ */
+driverRideRoutes.post("/driver/rides/:id/cash-collected", ...mw, async (c) => {
+  const db = c.get("db"), id = idOf(c), driverId = c.get("user").id;
+  if (!Number.isInteger(id) || id <= 0) return notYours(c);
+  let row: Record<string, unknown> | undefined;
+  try {
+    row = (await db.query("select * from app.ride_requests where id = $1 and driver_id = $2", [id, driverId])).rows[0];
+    if (!row) return c.json({ status: false, code: "not_found", message: "Trip not found." }, 404);
+    if (row.status !== "completed" || row.paid_with !== "cash") return c.json({ status: false, code: "not_cash", message: "This trip was not paid in cash." }, 409);
+    if (cashState(row) === "collected") return c.json({ status: true, already: true, data: { ride_id: id, collected_at: row.cash_collected_at, amount: Number(row.cash_collected_amount ?? row.fare) } });
+    const done = (await db.query(
+      "update app.ride_requests set cash_collected_at = now(), cash_collected_amount = fare where id = $1 and driver_id = $2 and cash_collected_at is null returning cash_collected_at, cash_collected_amount, fare, currency, rider_id",
+      [id, driverId])).rows[0];
+    if (done) {
+      pushLater(c, pushRideEvent(db, c.env, Number(done.rider_id), "cash_collected", id, { fare: done.fare, currency: done.currency }));
+      return c.json({ status: true, data: { ride_id: id, collected_at: done.cash_collected_at, amount: Number(done.cash_collected_amount) } });
+    }
+    return c.json({ status: true, already: true, data: { ride_id: id } });
+  } catch (e) {
+    if ((e as { code?: string }).code === "42703") return c.json({ status: false, code: "not_ready", message: "Cash confirmation is not switched on yet. Your passenger can still pay you; try again later." }, 503);
+    throw e;
+  }
 });
 
 /** Driver backs out before the trip starts: the request goes back to other drivers (not this one). No fee for the passenger. */

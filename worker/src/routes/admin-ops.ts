@@ -334,7 +334,7 @@ adminOpsRoutes.get("/admin/ops/rides/:id", ...guard("ops_ride list"), async (c) 
       stops, timeline: rideTimeline(r, stops, extra),
       eta: rideEta(r) ?? null, eta_note: rideEta(r) ? "An estimate from the driver's last known location, not turn-by-turn." : "No estimate: the ride is not on its way, or the driver's location is unknown.",
       fare: { amount: Number(r.fare), currency: String(r.currency).trim(), breakdown: fare, cancellation_fee: Number(r.cancellation_fee ?? 0) },
-      payment: paymentView({ status, payment_method: String(r.payment_method), paid_with: (r.paid_with as string) ?? null }, link as { status: string; gateway: string | null } | null),
+      payment: paymentView({ status, payment_method: String(r.payment_method), paid_with: (r.paid_with as string) ?? null, cash_collected_at: r.cash_collected_at ?? null }, link as { status: string; gateway: string | null } | null),
       // The flight contact phone is left out here; it is a passenger number and Contact already records every phone view.
       airport: airportView(r, true),
       cancel: status === "cancelled" ? { by: r.cancelled_by, reason: r.cancel_reason, at: r.cancelled_at } : null,

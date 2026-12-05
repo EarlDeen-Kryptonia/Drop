@@ -1,4 +1,5 @@
 import { photoUrl } from "../serializers/user";
+import { cashView } from "../lib/cash-handover";
 import { chatUnread } from "../lib/chat";
 import { riderPickupView } from "../lib/pickup";
 import { voidExtrasForRide } from "../lib/extras";
@@ -75,6 +76,7 @@ const ride = (r: Row) => ({
   payment_method: r.payment_method,
   cancellation_fee: Number(r.cancellation_fee ?? 0),
   paid_with: r.paid_with ?? null,
+  cash: cashView(r),
   completed_at: r.completed_at ?? null,
   expires_at: r.expires_at,
   scheduled_at: r.scheduled_at ?? null,
@@ -358,6 +360,15 @@ rideRoutes.get("/ride/history", ...mw, async (c) => {
 });
 
 /** The passenger's receipt for one finished trip. */
+/** Has the driver confirmed the cash for this finished trip? The passenger screen asks every few seconds while it waits. */
+rideRoutes.get("/ride/:id/payment", ...mw, async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ status: false, message: "Trip not found." }, 404);
+  const row = (await c.get("db").query("select * from app.ride_requests where id = $1 and rider_id = $2", [id, c.get("user").id])).rows[0];
+  if (!row) return c.json({ status: false, message: "Trip not found." }, 404);
+  return c.json({ status: true, data: { ride_id: id, status: row.status, paid_with: row.paid_with ?? null, fare: Number(row.fare), cash: cashView(row) } });
+});
+
 rideRoutes.get("/ride/:id/receipt", ...mw, async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id <= 0) return c.json({ status: false, message: "Trip not found." }, 404);

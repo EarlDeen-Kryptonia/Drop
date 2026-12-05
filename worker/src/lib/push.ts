@@ -54,13 +54,14 @@ export async function pushNearbyDrivers(db: Client, env: Bindings, rideId: numbe
   } catch (e) { console.error("push nearby drivers", (e as Error).message); }
 }
 
-export type RideEvent = "accepted" | "arrived" | "started" | "completed" | "driver_cancelled" | "rider_cancelled";
+export type RideEvent = "accepted" | "arrived" | "started" | "completed" | "cash_collected" | "driver_cancelled" | "rider_cancelled";
 
 const RIDE_EVENT_KEY: Record<RideEvent, string> = {
   accepted: "passenger.driver_assigned",
   arrived: "passenger.driver_arrived",
   started: "passenger.ride_started",
   completed: "passenger.ride_completed",
+  cash_collected: "passenger.cash_paid",
   driver_cancelled: "passenger.ride_cancelled_by_driver",
   rider_cancelled: "driver.ride_cancelled_by_passenger",
 };

@@ -13,6 +13,7 @@ import 'package:drop/drop/widgets/drop_pickup.dart';
 import 'package:drop/drop/widgets/drop_courier.dart';
 import 'package:drop/drop/screens/drop_chat_screen.dart';
 import 'package:drop/drop/widgets/drop_call_button.dart';
+import 'package:drop/drop/widgets/drop_cash_handover.dart';
 import 'package:drop/drop/widgets/drop_money.dart';
 import 'package:drop/drop/widgets/drop_ride_ui.dart';
 import 'package:drop/driver/screens/DriverNavigationScreen.dart';
@@ -717,22 +718,16 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
             ],
             const SizedBox(height: 12),
             if (cash)
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(color: DropColors.primary.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(14), border: Border.all(color: DropColors.primary, width: 1.2)),
-                child: Row(children: [
-                  Icon(Icons.payments_outlined, color: DropColors.primary),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text.rich(
-                      TextSpan(style: TextStyle(fontSize: 16, color: DropColors.text(c)), children: [
-                        const TextSpan(text: 'Collect '),
-                        TextSpan(text: DropMoney.format(res['fare']), style: const TextStyle(fontWeight: FontWeight.w900)),
-                        const TextSpan(text: ' in cash from the passenger.'),
-                      ]),
-                    ),
-                  ),
-                ]),
+              DropCashCollectPanel(
+                amountText: DropMoney.format(res['fare']),
+                onConfirm: () async {
+                  try {
+                    await RideApi.cashCollected(rideId);
+                  } on ApiFailure catch (e) {
+                    throw Exception(e.message);
+                  }
+                },
+                onFinished: () { if (c.mounted) Navigator.pop(c); },
               )
             else
               Container(
@@ -750,7 +745,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                 child: Text('${DropMoney.format(commission)} DROP commission was taken from your wallet.', style: TextStyle(fontSize: 13, color: DropColors.mutedText(c))),
               ),
             const SizedBox(height: 16),
-            DropActionButton(label: 'Done', primary: true, onPressed: () => Navigator.pop(c)),
+            if (!cash) DropActionButton(label: 'Done', primary: true, onPressed: () => Navigator.pop(c)),
             if (cash && commission > 0)
               TextButton(
                 onPressed: () {
