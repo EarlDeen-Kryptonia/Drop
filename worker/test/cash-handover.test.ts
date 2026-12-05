@@ -48,4 +48,11 @@ assert.ok(driverApp.includes("cashCollected") && driverApp.includes("DropCashCol
 const pax = read("../../apps/drop/lib/screens/PassengerHomeScreen.dart");
 assert.ok(pax.includes("DropCashPaidCard") && pax.includes("ridePayment"), "passenger screen follows the driver");
 
+// The web app (/app) does the same on both sides.
+const web = read("../public/app/app.js");
+assert.ok(web.includes('"/driver/rides/" + d.id + "/cash-collected"') && web.includes("Cash collected"), "web driver can confirm the cash");
+assert.ok(web.includes('"/ride/" + t.id + "/payment"') && web.includes("Cash paid") && web.includes("watchCash(t)"), "web passenger follows the driver");
+assert.ok(web.includes('t.paid_with !== "cash"'), "web passenger notice is for cash trips only");
+assert.ok(read("../public/app/app.css").includes("prefers-reduced-motion") && read("../public/app/app.css").includes(".cash-toast"));
+
 console.log("cash-handover: all checks passed");

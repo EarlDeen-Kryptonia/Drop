@@ -1651,9 +1651,44 @@
     api("/ride/history").then(function (r) {
       var rows = r.body && r.body.data || [], t = rows.filter(function (x) { return Number(x.id) === Number(prev.id); })[0];
       if (!t) return;
+      if (t.status === "completed") watchCash(t);
       if (t.status === "completed") { if (ratedIds().indexOf(Number(t.id)) < 0) showRating(Number(t.id), t); else showReceipt(Number(t.id)); }
       else setPassengerMessage("Your trip was " + t.status + ".", "err");
     }).catch(function () {});
+  }
+  var cashWatch = null;
+  /** After a cash trip: a notice over the page says "Pay your driver" and flips to "Cash paid" when the driver confirms. */
+  function watchCash(t) {
+    if (cashWatch) { clearInterval(cashWatch.timer); if (cashWatch.node) cashWatch.node.remove(); cashWatch = null; }
+    if (t.paid_with !== "cash") return;
+    var amount = money(t.fare, t.currency);
+    var node = el("div", "cash-toast"); node.setAttribute("role", "status"); node.setAttribute("aria-live", "polite");
+    document.body.appendChild(node);
+    var state = { node: node, timer: null, ticks: 0 };
+    cashWatch = state;
+    var drawWaiting = function () {
+      node.className = "cash-toast waiting"; node.textContent = "";
+      var text = el("div", "cash-toast-text"); text.append(el("strong", "", "Pay your driver " + amount + " in cash"), el("span", "", "This updates when your driver confirms they have received it."));
+      var x = el("button", "cash-x", "\u00d7"); x.type = "button"; x.setAttribute("aria-label", "Hide"); x.addEventListener("click", function () { clearInterval(state.timer); node.remove(); });
+      node.append(text, x);
+    };
+    var drawPaid = function () {
+      clearInterval(state.timer);
+      node.className = "cash-toast paid"; node.textContent = "";
+      var text = el("div", "cash-toast-text"); text.append(el("strong", "", "Cash paid"), el("span", "", amount + " confirmed by your driver. Thank you!"));
+      var x = el("button", "cash-x", "\u00d7"); x.type = "button"; x.setAttribute("aria-label", "Close"); x.addEventListener("click", function () { node.remove(); });
+      node.append(cashBurst(), text, x);
+      setTimeout(function () { if (node.parentNode) node.remove(); }, 9000);
+    };
+    if (t.cash && t.cash.state === "collected") { drawPaid(); return; }
+    drawWaiting();
+    state.timer = setInterval(function () {
+      if (!node.parentNode || ++state.ticks > 600) { clearInterval(state.timer); return; }
+      api("/ride/" + t.id + "/payment").then(function (r) {
+        var c = r.body && r.body.data && r.body.data.cash;
+        if (c && c.state === "collected") drawPaid();
+      }).catch(function () {});
+    }, 3000);
   }
   function showRating(rideId, info) {
     openTripSheet(function (h) {
@@ -2566,9 +2601,39 @@
     card.append(el("p", "eyebrow", "Trip #" + d.id), el("h3", "", "Trip complete"));
     var facts = el("div", "drv-facts"); [["Fare", dMoney(d.fare)], ["DROP commission", dMoney(d.commission)], ["You earned", dMoney(d.earning)]].forEach(function (f) { var x = el("div", ""); x.append(el("small", "", f[0]), el("strong", "", f[1])); facts.appendChild(x); });
     card.appendChild(facts);
-    if (d.collect_cash) card.appendChild(el("p", "drv-cash", "Make sure you collected the cash from the passenger."));
     var b = el("button", "primary", "Done"); b.type = "button"; b.addEventListener("click", function () { driverDone = null; driverRenderKey = ""; loadDriverRequests(true); loadDriverToday(); });
+    if (d.collect_cash) {
+      // Cash trip: the driver confirms the money was collected, and the passenger's screen follows on its own.
+      var panel = el("div", "cash-panel"); panel.setAttribute("aria-live", "polite");
+      var drawAsk = function (err) {
+        panel.textContent = "";
+        panel.append(el("p", "drv-cash", "Collect " + dMoney(d.fare) + " in cash from the passenger."));
+        if (err) panel.appendChild(el("p", "msg err", err));
+        var yes = el("button", "primary", err ? "Try again" : "Cash collected"); yes.type = "button";
+        yes.addEventListener("click", function () {
+          yes.disabled = true; yes.textContent = "Saving…";
+          api("/driver/rides/" + d.id + "/cash-collected", { method: "POST", body: "{}" }).then(function (r) {
+            if (r.status < 200 || r.status >= 300 || (r.body && r.body.status === false)) throw new Error(dFail(r, "Could not confirm. Check your connection and try again."));
+            d.cashDone = true; drawDone();
+          }).catch(function (e) { drawAsk(e.message || "Could not confirm. Try again."); });
+        });
+        panel.appendChild(yes); b.textContent = "Confirm later";
+      };
+      var drawDone = function () {
+        panel.textContent = ""; panel.append(cashBurst(), el("p", "cash-title", "Cash collected"), el("p", "muted", dMoney(d.fare) + " received. Your passenger has been told."));
+        b.textContent = "Done"; b.classList.add("primary");
+      };
+      if (d.cashDone) drawDone(); else drawAsk();
+      card.appendChild(panel);
+    }
     card.appendChild(b); box.appendChild(card);
+  }
+  /** A green tick that pops in with a ring spreading behind it (respects reduced motion in CSS). */
+  function cashBurst() {
+    var w = el("div", "cash-burst"); w.setAttribute("role", "img"); w.setAttribute("aria-label", "Success");
+    w.append(el("span", "cash-ring", ""), el("span", "cash-tick", "\u2713"));
+    try { if (navigator.vibrate) navigator.vibrate(40); } catch (_) {}
+    return w;
   }
   function renderRequest(box, req) {
     var card = el("article", "drv-card drv-req");

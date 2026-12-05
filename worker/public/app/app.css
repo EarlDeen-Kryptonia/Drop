@@ -530,3 +530,21 @@ html.is-standalone input, html.is-standalone textarea, html.is-standalone [conte
 html.is-standalone .app-topbar { padding-top:env(safe-area-inset-top); }
 @media (display-mode: standalone) { .app-exit-link { display:none; } }
 @media (prefers-reduced-motion: no-preference) { .pwa-snack { animation:pwa-in .22s ease-out; } @keyframes pwa-in { from { opacity:0; transform:translate(-50%,-8px); } to { opacity:1; transform:translate(-50%,0); } } }
+
+/* ---- Cash handover (driver "Cash collected", passenger "Cash paid") ------------------ */
+.cash-panel { margin:.5rem 0; }
+.cash-title { margin:.25rem 0; font-size:1.25rem; font-weight:800; text-align:center; }
+.cash-panel .muted { text-align:center; }
+.cash-burst { position:relative; width:72px; height:72px; margin:.25rem auto; flex:none; }
+.cash-toast .cash-burst { margin:0; width:52px; height:52px; }
+.cash-tick { position:absolute; inset:0; display:grid; place-items:center; border-radius:50%; background:#1FA463; color:#fff; font-size:2rem; font-weight:900; line-height:1; box-shadow:0 0 22px rgba(31,164,99,.4); animation:cash-pop .7s cubic-bezier(.34,1.56,.64,1) both; }
+.cash-toast .cash-tick { font-size:1.5rem; }
+.cash-ring { position:absolute; inset:0; border-radius:50%; border:4px solid #1FA463; animation:cash-ring 1s ease-out both; }
+@keyframes cash-pop { from { transform:scale(0); } to { transform:scale(1); } }
+@keyframes cash-ring { from { transform:scale(.9); opacity:1; } to { transform:scale(1.9); opacity:0; } }
+.cash-toast { position:fixed; z-index:2500; left:50%; transform:translateX(-50%); top:calc(4.75rem + env(safe-area-inset-top)); width:min(34rem, calc(100% - 1.5rem)); box-sizing:border-box; display:flex; align-items:center; gap:.75rem; padding:.8rem .9rem; border-radius:14px; box-shadow:0 8px 28px rgba(0,0,0,.25); background:#fff7e0; color:#3a2a00; border:1px solid #d9a21b; }
+.cash-toast.paid { background:#e9f8f0; color:#0d3b25; border-color:#1FA463; }
+.cash-toast-text { display:flex; flex-direction:column; gap:.15rem; flex:1; font-size:.92rem; line-height:1.4; }
+.cash-x { flex:none; min-width:44px; min-height:44px; border:0; background:transparent; color:inherit; font-size:1.6rem; cursor:pointer; border-radius:999px; }
+.cash-x:focus-visible { outline:3px solid currentColor; outline-offset:2px; }
+@media (prefers-reduced-motion: reduce) { .cash-tick, .cash-ring { animation:none; } .cash-ring { display:none; } }
