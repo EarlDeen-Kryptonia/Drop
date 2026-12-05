@@ -28,6 +28,7 @@ export const MODULES: { key: string; label: string; actions: string[] }[] = [
   { key: "complaint", label: "Complaints", actions: ["list", "edit"] },
   { key: "bank", label: "Banks", actions: ["list", "edit"] },
   { key: "map_settings", label: "Maps", actions: ["list", "edit"] },
+  { key: "brand", label: "Brand and web app (name, colours, install icons)", actions: ["list", "edit"] },
   { key: "ride_order", label: "Order Ride", actions: ["list", "add", "edit"] },
   { key: "push_settings", label: "Push notifications", actions: ["list", "edit"] },
   { key: "push_template", label: "Push templates and delivery log", actions: ["list", "add", "edit", "delete", "send"] },

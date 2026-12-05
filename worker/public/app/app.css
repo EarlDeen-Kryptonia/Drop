@@ -504,3 +504,29 @@ body.sheet-open { overflow:hidden; }
 .drv-doc .driver-actions { margin-top:.4rem; }
 .drv-doc .driver-actions button { width:auto; }
 .drv-doc-img { max-width:100%; border-radius:var(--radius); }
+
+/* ---- Installed web app (PWA) ------------------------------------------------ */
+html { -webkit-tap-highlight-color: transparent; }
+.pwa-snack, .pwa-offline { position:fixed; z-index:3000; left:50%; transform:translateX(-50%); width:min(34rem, calc(100% - 1.5rem)); box-sizing:border-box; }
+.pwa-snack { top:calc(.75rem + env(safe-area-inset-top)); display:flex; gap:.75rem; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:.8rem .9rem; border-radius:14px; background:#171717; color:#fff; box-shadow:0 8px 28px rgba(0,0,0,.28); }
+.pwa-snack-text { display:flex; flex-direction:column; gap:.15rem; flex:1 1 12rem; font-size:.925rem; line-height:1.4; }
+.pwa-snack-text span { color:rgba(255,255,255,.78); }
+.pwa-snack-actions { display:flex; gap:.5rem; margin-left:auto; }
+.pwa-steps { margin:.35rem 0 0; padding-left:1.2rem; color:inherit; font-size:.9rem; }
+.pwa-snack .pwa-steps { color:rgba(255,255,255,.85); }
+.pwa-btn { font:inherit; font-weight:700; font-size:.9rem; min-height:44px; padding:0 1rem; border-radius:999px; border:1px solid rgba(255,255,255,.35); background:transparent; color:#fff; cursor:pointer; }
+.pwa-btn-primary { background:var(--drop-red,#DD3315); border-color:var(--drop-red,#DD3315); color:#fff; }
+.install-card .pwa-btn { color:var(--ink-soft,#3a3a3a); border-color:var(--line,#ddd); }
+.install-card .pwa-btn-primary { color:#fff; border-color:var(--drop-red,#DD3315); }
+.install-card p { margin:.4rem 0; }
+.pwa-offline { bottom:calc(5.5rem + env(safe-area-inset-bottom)); padding:.65rem .9rem; border-radius:12px; background:#7a1d0c; color:#fff; font-size:.9rem; text-align:center; box-shadow:0 6px 20px rgba(0,0,0,.25); }
+.pwa-snack-actions .pwa-btn:focus-visible, .install-card .pwa-btn:focus-visible { outline:3px solid #fff; outline-offset:2px; box-shadow:0 0 0 5px #171717; }
+
+/* Opened from the Home Screen: it is the app now, so there is no website to "exit" to, and the page should not bounce. */
+html.is-standalone .app-exit-link { display:none; }
+html.is-standalone, html.is-standalone body { overscroll-behavior-y:none; }
+html.is-standalone body { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+html.is-standalone input, html.is-standalone textarea, html.is-standalone [contenteditable] { -webkit-user-select:text; user-select:text; }
+html.is-standalone .app-topbar { padding-top:env(safe-area-inset-top); }
+@media (display-mode: standalone) { .app-exit-link { display:none; } }
+@media (prefers-reduced-motion: no-preference) { .pwa-snack { animation:pwa-in .22s ease-out; } @keyframes pwa-in { from { opacity:0; transform:translate(-50%,-8px); } to { opacity:1; transform:translate(-50%,0); } } }

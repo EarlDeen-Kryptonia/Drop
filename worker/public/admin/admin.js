@@ -103,6 +103,7 @@
     { id: "maps", label: "Maps", group: "Operations", perm: "map_settings list", render: pageMaps },
     { id: "order-ride", label: "Order Ride", group: "Operations", perm: "ride_order list", render: pageOrderRide },
     { id: "route-stops", label: "Route stops", group: "Operations", perm: "ride_order list", render: pageRouteStops },
+    { id: "brand", label: "Brand & web app", group: "System", perm: "brand list", render: pageBrand },
     { id: "push", label: "Push notifications", group: "System", perm: "push_settings list", render: pagePush },
     { id: "push-templates", label: "Push templates", group: "System", perm: "push_template list", render: pagePushTemplates },
     { id: "email-templates", label: "Email templates", group: "System", perm: "email_template list", render: pageEmailTemplates },
@@ -2006,6 +2007,104 @@
       });
     }
     draw();
+  }
+
+
+  // ---------- Brand & web app (install to Home Screen) ----------
+  function pageBrand(root) {
+    loading(root);
+    api("GET", "/admin/brand").then(function (r) {
+      root.textContent = "";
+      root.appendChild(head("Brand & web app", "How DROP looks when someone adds the web app (drop.taxi/app) to their Home Screen: name, colours and icons."));
+      if (!r.ok) { root.appendChild(h("div", { class: "card" }, h("p", { class: "msg err", text: errText(r) }))); return; }
+      var d = r.body, s = d.settings, editable = can("brand edit");
+
+      // 1. Name and colours
+      var name = text(s.name), short = text(s.short_name), desc = text(s.description);
+      short.maxLength = 12; name.maxLength = 45;
+      var theme = h("input", { type: "color", value: s.theme_color }), bg = h("input", { type: "color", value: s.background_color });
+      var display = select([["standalone", "Like an app (no browser bar)"], ["minimal-ui", "App with a small browser bar"], ["fullscreen", "Full screen"]], s.display);
+      var orient = select([["any", "Any direction"], ["portrait", "Upright only"]], s.orientation);
+      var invite = select([["1", "Yes, offer it to visitors"], ["0", "No, only from the Help screen"]], s.install_prompt ? "1" : "0");
+      var out = h("p", { class: "msg" });
+      var card = h("div", { class: "card" }, h("h3", { text: "Name and colours" }),
+        field("App name", name, "Shown on the install dialog and the splash screen."),
+        field("Short name", short, "Under the Home Screen icon. 12 letters or fewer."),
+        field("Description", desc),
+        h("div", { class: "grid2" }, field("Theme colour", theme, "Colours the phone's status bar and toolbar."), field("Splash background", bg, "Shown while the app opens.")),
+        field("Opens as", display), field("Screen direction", orient), field("Invite visitors to install", invite, "A small banner; it comes back at most every 14 days. The Help screen always has an Install card."));
+      if (editable) {
+        var save = h("button", { class: "small", text: "Save", style: "margin-top:10px" });
+        save.addEventListener("click", function () {
+          save.disabled = true;
+          api("PUT", "/admin/brand", { name: name.value, short_name: short.value, description: desc.value, theme_color: theme.value, background_color: bg.value, display: display.value, orientation: orient.value, install_prompt: invite.value === "1" }).then(function (x) {
+            save.disabled = false; if (x.ok) { toast("Saved"); pageBrand(root); } else msg(out, errText(x));
+          });
+        });
+        card.appendChild(save);
+      } else card.querySelectorAll("input,select").forEach(function (c) { c.disabled = true; });
+      card.appendChild(out); root.appendChild(card);
+
+      // 2. Icons
+      var ic = h("div", { class: "card" }, h("h3", { text: "App icon" }),
+        h("p", { class: "muted", text: "Upload one square picture, 1024 x 1024 pixels is best (PNG, JPG or WebP). We make every size phones need: Android, iPhone and the install dialog. Keep the logo away from the edges; Android may round or crop the corners." }));
+      var strip = h("div", { class: "row", style: "gap:14px;flex-wrap:wrap;margin:10px 0" });
+      d.icons.forEach(function (i) {
+        strip.appendChild(h("div", { style: "text-align:center;width:104px" },
+          h("img", { src: i.url, alt: i.label, style: "width:80px;height:80px;border-radius:" + (i.slot === "maskable_512" ? "50%" : "18px") + ";object-fit:cover;background:var(--chip-bg)" }),
+          h("div", { class: "muted", style: "font-size:12px", text: i.label + (i.custom ? "" : " (built-in)") })));
+      });
+      ic.appendChild(strip);
+      if (editable) {
+        var fill = h("input", { type: "color", value: s.theme_color });
+        var file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp" });
+        var prev = h("div", { class: "row", style: "gap:14px;flex-wrap:wrap;margin:10px 0" });
+        var iout = h("p", { class: "msg" });
+        var made = {};
+        var go = h("button", { class: "small", text: "Use these icons", disabled: true });
+        ic.appendChild(h("div", { class: "grid2" }, field("Picture", file), field("Icon background", fill, "Behind the picture and in the margins. iPhone icons cannot be see-through.")));
+        ic.appendChild(prev); ic.appendChild(h("div", { class: "row", style: "gap:8px" }, go,
+          h("button", { class: "small ghost", text: "Back to built-in icons", on: { click: function () { confirmDo("Go back to the built-in DROP icons?", function () { api("DELETE", "/admin/brand/icons").then(function (x) { toast(x.ok ? "Back to built-in" : errText(x), !x.ok); pageBrand(root); }); }); } } })));
+        ic.appendChild(iout);
+        if (!d.uploads_ready) msg(iout, "File uploads are not set up yet, so a custom icon cannot be saved.");
+        var SPEC = { icon_192: [192, 1], icon_512: [512, 1], apple_180: [180, 1], maskable_512: [512, 0.62] };
+        function render(img) {
+          made = {}; prev.textContent = "";
+          Object.keys(SPEC).forEach(function (slot) {
+            var size = SPEC[slot][0], ratio = SPEC[slot][1], c = document.createElement("canvas"); c.width = c.height = size;
+            var g = c.getContext("2d"); g.fillStyle = fill.value; g.fillRect(0, 0, size, size);
+            var box = size * ratio, sc = Math.min(box / img.width, box / img.height), w = img.width * sc, hh = img.height * sc;
+            g.drawImage(img, (size - w) / 2, (size - hh) / 2, w, hh);
+            c.toBlob(function (b) { made[slot] = b; go.disabled = Object.keys(made).length < 4 || !d.uploads_ready; }, "image/png");
+            var t = document.createElement("img"); t.src = c.toDataURL("image/png"); t.alt = slot; t.style.cssText = "width:72px;height:72px;border-radius:" + (slot === "maskable_512" ? "50%" : "16px");
+            prev.appendChild(t);
+          });
+        }
+        var cur = null;
+        function load() {
+          if (!file.files[0]) return;
+          var url = URL.createObjectURL(file.files[0]), img = new Image();
+          img.onload = function () { URL.revokeObjectURL(url); if (img.width < 192 || img.height < 192) { msg(iout, "That picture is too small. Use at least 512 x 512 pixels."); return; } msg(iout, ""); cur = img; render(img); };
+          img.onerror = function () { msg(iout, "That file could not be read as a picture."); };
+          img.src = url;
+        }
+        file.addEventListener("change", load);
+        fill.addEventListener("input", function () { if (cur) render(cur); });
+        go.addEventListener("click", function () {
+          go.disabled = true; msg(iout, "Saving icons…", true);
+          var slots = Object.keys(SPEC), chain = Promise.resolve({ ok: true });
+          slots.forEach(function (slot) { chain = chain.then(function (prev) { return prev.ok ? uploadFile("/admin/brand/icons/" + slot, made[slot]) : prev; }); });
+          chain.then(function (x) { if (x.ok) { toast("Icons saved"); pageBrand(root); } else { go.disabled = false; msg(iout, errText(x)); } });
+        });
+      }
+      root.appendChild(ic);
+
+      // 3. Readiness
+      var chk = h("div", { class: "card" }, h("h3", { text: "Ready to install?" }));
+      d.readiness.forEach(function (c) { chk.appendChild(h("div", { class: "row", style: "padding:4px 0" }, h("div", { class: "t", text: (c.ok ? "✓ " : "✗ ") + c.label }), c.ok || !c.fix ? null : h("div", { class: "s", text: c.fix }))); });
+      chk.appendChild(h("p", { class: "muted", style: "margin-top:10px", text: "Installed from Chrome or Edge on Android and desktop (browser menu, Install app), and from Safari on iPhone and iPad (Share, Add to Home Screen). The manifest lives at " + d.manifest_url + "." }));
+      root.appendChild(chk);
+    });
   }
 
   // ---------- Wallet transfers (passenger to passenger) ----------
