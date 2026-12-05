@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en-NG">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DROP is offline</title>
+<meta name="theme-color" content="#DD3315">
+<style>
+  html,body{margin:0;height:100%}
+  body{display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;padding:2rem calc(1.5rem + env(safe-area-inset-right)) 2rem calc(1.5rem + env(safe-area-inset-left));font:400 1rem/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#3a3a3a;background:#fff}
+  img{width:96px;height:auto;margin-bottom:1.25rem}
+  h1{margin:0 0 .5rem;font-size:1.5rem;color:#171717}
+  p{margin:0 0 1.5rem;max-width:22rem}
+  button{font:inherit;font-weight:700;border:0;border-radius:999px;padding:.8rem 1.75rem;background:#DD3315;color:#fff;min-height:48px;cursor:pointer}
+</style>
+</head>
+<body>
+<img src="/assets/favicon-192.png" alt="DROP" width="96" height="96">
+<h1>You are offline</h1>
+<p>DROP needs the internet to book and track rides. Check your connection, then try again.</p>
+<button type="button" onclick="location.reload()">Try again</button>
+<script>window.addEventListener("online", function () { location.reload(); });</script>
+</body>
+</html>
