@@ -829,7 +829,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     _cashPoll?.cancel();
     final f = finished;
     _cashCollected = false;
-    if (f == null || f['status'] != 'completed' || f['paid_with'] != 'cash') return;
+    if (f == null || f['status'] != 'completed' || _m(f['cash'])['state'] == null || _m(f['cash'])['state'] == 'not_cash') return;
     if (_m(f['cash'])['state'] == 'collected') {
       _cashCollected = true;
       return;
@@ -1589,8 +1589,8 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
         if (done) Text(_money(f['fare'], f['currency']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
       ]),
       const SizedBox(height: 6),
-      if (done && f['paid_with'] == 'cash')
-        DropCashPaidCard(collected: _cashCollected, amountText: _money(f['fare'], f['currency']))
+      if (done && _m(f['cash'])['state'] != null && _m(f['cash'])['state'] != 'not_cash')
+        DropCashPaidCard(collected: _cashCollected, amountText: _money(f['cash_due'] ?? f['fare'], f['currency']))
       else
         Text(sub, style: TextStyle(color: DropTheme.muted)),
       if (done) ...[

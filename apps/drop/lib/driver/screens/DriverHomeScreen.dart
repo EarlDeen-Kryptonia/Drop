@@ -13,6 +13,7 @@ import 'package:drop/drop/widgets/drop_pickup.dart';
 import 'package:drop/drop/widgets/drop_courier.dart';
 import 'package:drop/drop/screens/drop_chat_screen.dart';
 import 'package:drop/drop/widgets/drop_call_button.dart';
+import 'package:drop/drop/screens/drop_cash_pending_screen.dart';
 import 'package:drop/drop/widgets/drop_cash_handover.dart';
 import 'package:drop/drop/widgets/drop_money.dart';
 import 'package:drop/drop/widgets/drop_ride_ui.dart';
@@ -81,6 +82,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
   double _heading = 0;
   String _iconKey = 'car';
   int _docsRequested = 0;
+  List<Map<String, dynamic>> _cashPending = []; // finished cash trips the driver has not confirmed yet
   final Map<int, int> _reqTotal = {}; // longest countdown seen per request, for the ring
   final Set<int> _expiredShown = {};
 
@@ -149,6 +151,47 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       loadError = e.message;
     }
     if (mounted) setState(() => loading = false);
+    _loadCashPending();
+  }
+
+  Future<void> _loadCashPending() async {
+    try {
+      final r = await RideApi.cashPending();
+      final rows = ((r['data'] as List?) ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      if (mounted) setState(() => _cashPending = rows);
+    } catch (_) {
+      // the banner is a convenience; a failed check just hides it
+    }
+  }
+
+  /// "N trips waiting for you to confirm the cash." Tapping opens the list.
+  Widget _cashBanner() {
+    final total = _cashPending.fold<double>(0, (a, r) => a + ((r['amount'] as num?)?.toDouble() ?? 0));
+    final n = _cashPending.length;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Material(
+        color: DropColors.primary,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          key: const Key('cash-banner'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () async {
+            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DropCashPendingScreen()));
+            _loadCashPending();
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(children: [
+              Icon(Icons.payments_outlined, color: Theme.of(context).colorScheme.onPrimary),
+              const SizedBox(width: 10),
+              Expanded(child: Text('${n == 1 ? '1 trip' : '$n trips'} waiting for your cash confirmation (${DropMoney.format(total)}). Tap to confirm.', style: TextStyle(color: Theme.of(context).colorScheme.onPrimary, fontWeight: FontWeight.w600))),
+              Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onPrimary),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadProfile() async {
@@ -612,6 +655,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       ToneService.play(ToneEvent.driverPayment);
       _load(); // the wallet chip behind the receipt updates at once
       if (mounted) await _showReceipt(res, id);
+      _loadCashPending();
     } on ApiFailure catch (e) {
       _say(e.message);
     }
@@ -719,7 +763,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
             const SizedBox(height: 12),
             if (cash)
               DropCashCollectPanel(
-                amountText: DropMoney.format(res['fare']),
+                amountText: DropMoney.format(res['cash_due'] ?? res['fare']),
                 onConfirm: () async {
                   try {
                     await RideApi.cashCollected(rideId);
@@ -980,7 +1024,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                               routePoints: _route,
                             )),
                   ),
-                  SafeArea(child: Padding(padding: const EdgeInsets.all(12), child: Column(mainAxisSize: MainAxisSize.min, children: [_topBar(), if (_docsRequested > 0) _docsBanner()]))),
+                  SafeArea(child: Padding(padding: const EdgeInsets.all(12), child: Column(mainAxisSize: MainAxisSize.min, children: [_topBar(), if (_docsRequested > 0) _docsBanner(), if (_cashPending.isNotEmpty && active == null) _cashBanner()]))),
                   Align(alignment: Alignment.bottomCenter, child: SafeArea(top: false, child: _bottomPanel())),
                 ]),
     );
