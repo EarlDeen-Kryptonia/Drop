@@ -1660,8 +1660,8 @@
   /** After a cash trip: a notice over the page says "Pay your driver" and flips to "Cash paid" when the driver confirms. */
   function watchCash(t) {
     if (cashWatch) { clearInterval(cashWatch.timer); if (cashWatch.node) cashWatch.node.remove(); cashWatch = null; }
-    if (t.paid_with !== "cash") return;
-    var amount = money(t.fare, t.currency);
+    if (!t.cash || !t.cash.state || t.cash.state === "not_cash") return;
+    var amount = money(t.cash_due != null ? t.cash_due : t.fare, t.currency);
     var node = el("div", "cash-toast"); node.setAttribute("role", "status"); node.setAttribute("aria-live", "polite");
     document.body.appendChild(node);
     var state = { node: node, timer: null, ticks: 0 };
@@ -2477,8 +2477,36 @@
       if (r.body.online_block && r.body.online_block.message) note += " · " + r.body.online_block.message;
       if (r.body.preferences && r.body.preferences.accepts_standard === false) note += " · Standard ride requests are switched off in your driver settings.";
       $("driverEligibility").textContent = note;
-      loadDriverRequests(); loadDriverToday();
+      loadDriverRequests(); loadDriverToday(); loadCashPending();
     }).catch(function (e) { setMsg($("driverMsg"), e.message, "err"); });
+  }
+  /** Finished cash trips the driver has not confirmed yet ("Confirm later", or the signal dropped). */
+  function loadCashPending() {
+    api("/driver/cash-pending").then(function (r) {
+      var rows = (r.status === 200 && r.body && r.body.data) || [], sec = $("driverCashSection"), host = $("driverCashPending");
+      if (!sec || !host) return;
+      host.textContent = ""; sec.hidden = !rows.length;
+      rows.forEach(function (t) {
+        var card = el("article", "drv-card"), row = el("div", "");
+        var draw = function (err) {
+          row.textContent = "";
+          row.append(el("strong", "", dMoney(t.amount, { code: t.currency || "NGN" }) + " from " + (t.passenger || "passenger")));
+          if (t.pickup) row.appendChild(el("p", "muted small", t.pickup + " \u2192 " + (t.dropoff || "")));
+          if (err) row.appendChild(el("p", "msg err", err));
+          var b = el("button", "primary", err ? "Try again" : "Cash collected"); b.type = "button";
+          b.addEventListener("click", function () {
+            b.disabled = true; b.textContent = "Saving\u2026";
+            api("/driver/rides/" + t.id + "/cash-collected", { method: "POST", body: "{}" }).then(function (x) {
+              if (x.status < 200 || x.status >= 300 || (x.body && x.body.status === false)) throw new Error(dFail(x, "Could not confirm. Try again."));
+              row.textContent = ""; row.append(cashBurst(), el("p", "cash-title", "Cash collected"), el("p", "muted", "Your passenger has been told."));
+              setTimeout(function () { card.remove(); if (!host.children.length) sec.hidden = true; }, 3500);
+            }).catch(function (e) { draw(e.message); });
+          });
+          row.appendChild(b);
+        };
+        draw(); card.appendChild(row); host.appendChild(card);
+      });
+    }).catch(function () {});
   }
   function loadDriverToday() {
     api("/earning-list", { method: "POST", body: JSON.stringify({ type: "today" }) }).then(function (r) {
@@ -2540,7 +2568,7 @@
       if (!r) return;
       driverDone = { id: a.id, fare: a.fare, earning: a.earning, commission: a.commission, payment_method: a.payment_method, collect_cash: a.payment_method !== "wallet" };
       api("/driver/rides/" + a.id + "/receipt").then(function (x) {
-        var d = x.body && x.body.data; if (d) driverDone = { id: a.id, fare: d.fare, earning: d.earning, commission: d.commission, collect_cash: d.collect_cash, cash_extras: d.cash_extras };
+        var d = x.body && x.body.data; if (d) driverDone = { id: a.id, fare: d.fare, earning: d.earning, commission: d.commission, collect_cash: d.collect_cash, cash_extras: d.cash_extras, cash_due: d.cash_due };
       }).catch(function () {}).finally(function () { loadDriverData(); });
     });
   }
@@ -2601,13 +2629,13 @@
     card.append(el("p", "eyebrow", "Trip #" + d.id), el("h3", "", "Trip complete"));
     var facts = el("div", "drv-facts"); [["Fare", dMoney(d.fare)], ["DROP commission", dMoney(d.commission)], ["You earned", dMoney(d.earning)]].forEach(function (f) { var x = el("div", ""); x.append(el("small", "", f[0]), el("strong", "", f[1])); facts.appendChild(x); });
     card.appendChild(facts);
-    var b = el("button", "primary", "Done"); b.type = "button"; b.addEventListener("click", function () { driverDone = null; driverRenderKey = ""; loadDriverRequests(true); loadDriverToday(); });
+    var b = el("button", "primary", "Done"); b.type = "button"; b.addEventListener("click", function () { driverDone = null; driverRenderKey = ""; loadDriverRequests(true); loadDriverToday(); loadCashPending(); });
     if (d.collect_cash) {
       // Cash trip: the driver confirms the money was collected, and the passenger's screen follows on its own.
       var panel = el("div", "cash-panel"); panel.setAttribute("aria-live", "polite");
       var drawAsk = function (err) {
         panel.textContent = "";
-        panel.append(el("p", "drv-cash", "Collect " + dMoney(d.fare) + " in cash from the passenger."));
+        panel.append(el("p", "drv-cash", "Collect " + dMoney(d.cash_due != null ? d.cash_due : d.fare) + " in cash from the passenger."));
         if (err) panel.appendChild(el("p", "msg err", err));
         var yes = el("button", "primary", err ? "Try again" : "Cash collected"); yes.type = "button";
         yes.addEventListener("click", function () {
@@ -2620,7 +2648,7 @@
         panel.appendChild(yes); b.textContent = "Confirm later";
       };
       var drawDone = function () {
-        panel.textContent = ""; panel.append(cashBurst(), el("p", "cash-title", "Cash collected"), el("p", "muted", dMoney(d.fare) + " received. Your passenger has been told."));
+        panel.textContent = ""; panel.append(cashBurst(), el("p", "cash-title", "Cash collected"), el("p", "muted", dMoney(d.cash_due != null ? d.cash_due : d.fare) + " received. Your passenger has been told."));
         b.textContent = "Done"; b.classList.add("primary");
       };
       if (d.cashDone) drawDone(); else drawAsk();

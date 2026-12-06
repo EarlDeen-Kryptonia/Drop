@@ -12,7 +12,7 @@ import { extraTypes, extrasSettings } from "../lib/extras";
 import { chatUnread } from "../lib/chat";
 import { driverPickupFlags, issuePickupCode, pickupSettings, startAllowedSql, verifyPickup } from "../lib/pickup";
 import { completeRide } from "../lib/ride-settlement";
-import { cashState } from "../lib/cash-handover";
+import { cashDue, cashExtrasSql, cashState } from "../lib/cash-handover";
 import { canRelease, noteScheduled, overlaps, rideWhen, scheduledSettings } from "../lib/scheduled";
 import { deliveryPinPending, driverCourierView, verifyDeliveryPin } from "../lib/courier";
 import { pushLater, pushRideEvent } from "../lib/push";
@@ -375,7 +375,9 @@ driverRideRoutes.post("/driver/rides/:id/complete", ...mw, async (c) => {
   )).rows;
   pushLater(c, pushRideEvent(c.get("db"), c.env, Number(done.rider_id), "completed", Number(done.id), { fare: done.fare, currency: done.currency }));
   pushLater(c, notifyEmail(c.get("db"), c.env, { key: "email.passenger.ride_receipt", userIds: [Number(done.rider_id)], rideId: Number(done.id) }));
-  return c.json({ status: true, data: { id: Number(done.id), status: done.status, fare: Number(done.fare), commission: Number(done.commission), earning: Math.round((Number(done.fare) - Number(done.commission)) * 100) / 100, paid_with: done.paid_with, collect_cash: done.paid_with === "cash", stops } });
+  const extrasCash = Number((await c.get("db").query(`select ${cashExtrasSql("r")} as x from app.ride_requests r where r.id = $1`, [done.id])).rows[0]?.x ?? 0);
+  const due = cashDue({ status: "completed", paid_with: done.paid_with, fare: done.fare, cash_extras_due: extrasCash });
+  return c.json({ status: true, data: { id: Number(done.id), status: done.status, fare: Number(done.fare), commission: Number(done.commission), earning: Math.round((Number(done.fare) - Number(done.commission)) * 100) / 100, paid_with: done.paid_with, collect_cash: due > 0, cash_due: due, stops } });
 });
 
 /**
@@ -387,20 +389,40 @@ driverRideRoutes.post("/driver/rides/:id/cash-collected", ...mw, async (c) => {
   if (!Number.isInteger(id) || id <= 0) return notYours(c);
   let row: Record<string, unknown> | undefined;
   try {
-    row = (await db.query("select * from app.ride_requests where id = $1 and driver_id = $2", [id, driverId])).rows[0];
+    row = (await db.query(`select r.*, ${cashExtrasSql("r")} as cash_extras_due from app.ride_requests r where r.id = $1 and r.driver_id = $2`, [id, driverId])).rows[0];
     if (!row) return c.json({ status: false, code: "not_found", message: "Trip not found." }, 404);
-    if (row.status !== "completed" || row.paid_with !== "cash") return c.json({ status: false, code: "not_cash", message: "This trip was not paid in cash." }, 409);
-    if (cashState(row) === "collected") return c.json({ status: true, already: true, data: { ride_id: id, collected_at: row.cash_collected_at, amount: Number(row.cash_collected_amount ?? row.fare) } });
+    const due = cashDue(row);
+    if (row.status !== "completed" || due <= 0) return c.json({ status: false, code: "not_cash", message: "There is no cash to collect on this trip." }, 409);
+    if (cashState(row) === "collected") return c.json({ status: true, already: true, data: { ride_id: id, collected_at: row.cash_collected_at, amount: Number(row.cash_collected_amount ?? due) } });
     const done = (await db.query(
-      "update app.ride_requests set cash_collected_at = now(), cash_collected_amount = fare where id = $1 and driver_id = $2 and cash_collected_at is null returning cash_collected_at, cash_collected_amount, fare, currency, rider_id",
-      [id, driverId])).rows[0];
+      "update app.ride_requests set cash_collected_at = now(), cash_collected_amount = $3 where id = $1 and driver_id = $2 and cash_collected_at is null returning cash_collected_at, cash_collected_amount, currency, rider_id",
+      [id, driverId, due])).rows[0];
     if (done) {
-      pushLater(c, pushRideEvent(db, c.env, Number(done.rider_id), "cash_collected", id, { fare: done.fare, currency: done.currency }));
+      pushLater(c, pushRideEvent(db, c.env, Number(done.rider_id), "cash_collected", id, { fare: done.cash_collected_amount, currency: done.currency }));
       return c.json({ status: true, data: { ride_id: id, collected_at: done.cash_collected_at, amount: Number(done.cash_collected_amount) } });
     }
     return c.json({ status: true, already: true, data: { ride_id: id } });
   } catch (e) {
     if ((e as { code?: string }).code === "42703") return c.json({ status: false, code: "not_ready", message: "Cash confirmation is not switched on yet. Your passenger can still pay you; try again later." }, 503);
+    throw e;
+  }
+});
+
+/**
+ * Finished trips from the last 7 days where cash is due and the driver has not confirmed it yet (they tapped "Confirm
+ * later", or lost signal). Empty before the migration is applied.
+ */
+driverRideRoutes.get("/driver/cash-pending", ...mw, async (c) => {
+  try {
+    const rows = (await c.get("db").query(
+      `select * from (select r.id, r.completed_at, r.fare, r.currency, r.paid_with, r.pickup_address, r.dropoff_address, u.first_name as rider_first_name,
+              ${cashExtrasSql("r")} as cash_extras_due
+         from app.ride_requests r join app.users u on u.id = r.rider_id
+        where r.driver_id = $1 and r.status = 'completed' and r.cash_collected_at is null and r.completed_at > now() - interval '7 days') x
+       where (x.paid_with = 'cash' or x.cash_extras_due > 0) order by x.id desc limit 20`, [c.get("user").id])).rows;
+    return c.json({ status: true, data: rows.map((r) => ({ id: Number(r.id), completed_at: r.completed_at, amount: cashDue({ ...r, status: "completed" }), currency: r.currency, passenger: r.rider_first_name ?? "Passenger", pickup: r.pickup_address, dropoff: r.dropoff_address })) });
+  } catch (e) {
+    if ((e as { code?: string }).code === "42703") return c.json({ status: true, data: [] });
     throw e;
   }
 });

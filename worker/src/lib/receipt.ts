@@ -86,7 +86,8 @@ export function driverReceipt(r: Row, extras: Row[] = []) {
     earning: money(fare - commission),
     collect_cash: paidWith !== "wallet" || cashExtras > 0,
     cash_extras: money(cashExtras),
-    cash: cashView(r),
+    cash: cashView({ ...r, cash_extras_due: cashExtras }),
+    cash_due: cashView({ ...r, cash_extras_due: cashExtras }).amount,
     rider_first_name: r.rider_first_name ?? null,
   };
 }

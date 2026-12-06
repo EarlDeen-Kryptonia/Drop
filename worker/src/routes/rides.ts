@@ -1,5 +1,5 @@
 import { photoUrl } from "../serializers/user";
-import { cashView } from "../lib/cash-handover";
+import { cashExtrasSql, cashView } from "../lib/cash-handover";
 import { chatUnread } from "../lib/chat";
 import { riderPickupView } from "../lib/pickup";
 import { voidExtrasForRide } from "../lib/extras";
@@ -77,6 +77,7 @@ const ride = (r: Row) => ({
   cancellation_fee: Number(r.cancellation_fee ?? 0),
   paid_with: r.paid_with ?? null,
   cash: cashView(r),
+  cash_due: cashView(r).amount,
   completed_at: r.completed_at ?? null,
   expires_at: r.expires_at,
   scheduled_at: r.scheduled_at ?? null,
@@ -94,7 +95,7 @@ const ride = (r: Row) => ({
 });
 
 /** One ride with its service name and, once accepted, the driver's details and live position. */
-const RIDE_SELECT = `select r.*, s.name as service_name, s.category as service_category, s.map_icon_key as service_map_icon, ${AIRPORT_COLS},
+const RIDE_SELECT = `select r.*, ${cashExtrasSql("r")} as cash_extras_due, s.name as service_name, s.category as service_category, s.map_icon_key as service_map_icon, ${AIRPORT_COLS},
        du.first_name as driver_first_name, du.last_name as driver_last_name, du.profile_image_key as driver_image_key,
        du.latitude as driver_lat, du.longitude as driver_lng, du.last_location_update_at as driver_location_at,
        p.vehicle_make, p.vehicle_model, p.vehicle_colour, p.vehicle_plate,
@@ -364,9 +365,9 @@ rideRoutes.get("/ride/history", ...mw, async (c) => {
 rideRoutes.get("/ride/:id/payment", ...mw, async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id <= 0) return c.json({ status: false, message: "Trip not found." }, 404);
-  const row = (await c.get("db").query("select * from app.ride_requests where id = $1 and rider_id = $2", [id, c.get("user").id])).rows[0];
+  const row = (await c.get("db").query(`select r.*, ${cashExtrasSql("r")} as cash_extras_due from app.ride_requests r where r.id = $1 and r.rider_id = $2`, [id, c.get("user").id])).rows[0];
   if (!row) return c.json({ status: false, message: "Trip not found." }, 404);
-  return c.json({ status: true, data: { ride_id: id, status: row.status, paid_with: row.paid_with ?? null, fare: Number(row.fare), cash: cashView(row) } });
+  return c.json({ status: true, data: { ride_id: id, status: row.status, paid_with: row.paid_with ?? null, fare: Number(row.fare), cash: cashView(row), cash_due: cashView(row).amount } });
 });
 
 rideRoutes.get("/ride/:id/receipt", ...mw, async (c) => {
