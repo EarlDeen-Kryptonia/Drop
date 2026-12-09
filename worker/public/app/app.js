@@ -1255,12 +1255,65 @@
     if (typeof marker.remove === "function") marker.remove();
     else if (rideMap && typeof rideMap.removeLayer === "function") rideMap.removeLayer(marker);
   }
+  // ---------- Nearby cars on the map (while choosing a ride) ----------
+  var carMarkers = {}, carsBusy = false, carsOff = false;
+  function bearing(a, b) {
+    var r = Math.PI / 180, y = Math.sin((b.lng - a.lng) * r) * Math.cos(b.lat * r);
+    var x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lng - a.lng) * r);
+    return (Math.atan2(y, x) / r + 360) % 360;
+  }
+  function clearCars() { Object.keys(carMarkers).forEach(function (k) { if (carMarkers[k].raf) cancelAnimationFrame(carMarkers[k].raf); removeMapMarker(carMarkers[k].marker); }); carMarkers = {}; }
+  function glideCar(c, to, rot) {
+    if (c.raf) cancelAnimationFrame(c.raf);
+    var from = c.at, t0 = performance.now(), ms = 4000;
+    (function step(now) {
+      var f = Math.min(1, (now - t0) / ms);
+      c.at = { lat: from.lat + (to.lat - from.lat) * f, lng: from.lng + (to.lng - from.lng) * f };
+      moveMapMarker(c.marker, c.at, rot);
+      c.raf = f < 1 ? requestAnimationFrame(step) : 0;
+    })(t0);
+  }
+  function showCars(list) {
+    var seen = {};
+    list.forEach(function (d) {
+      var to = { lat: Number(d.lat), lng: Number(d.lng) };
+      if (!Number.isFinite(to.lat) || !Number.isFinite(to.lng)) return;
+      seen[d.id] = true;
+      var c = carMarkers[d.id];
+      if (c) {
+        var moved = Math.abs(c.at.lat - to.lat) + Math.abs(c.at.lng - to.lng) > 0.00002;
+        var rot = d.heading != null ? d.heading : (moved ? bearing(c.at, to) : c.rot);
+        c.rot = rot; if (moved || d.heading != null) glideCar(c, to, rot);
+      } else {
+        var icon = mapConfig && mapConfig.vehicle_icons && mapConfig.vehicle_icons[d.map_icon];
+        var m = createMapMarker(to, "car", icon, d.heading != null ? d.heading : 0);
+        if (m) carMarkers[d.id] = { marker: m, at: to, rot: d.heading != null ? d.heading : 0, raf: 0 };
+      }
+    });
+    Object.keys(carMarkers).forEach(function (k) { if (!seen[k]) { if (carMarkers[k].raf) cancelAnimationFrame(carMarkers[k].raf); removeMapMarker(carMarkers[k].marker); delete carMarkers[k]; } });
+  }
+  function pollCars() {
+    if (carsBusy || carsOff) return;
+    if (activeTrip || !rideMap || !pickupPoint || document.visibilityState !== "visible") { if (activeTrip) clearCars(); return; }
+    carsBusy = true;
+    var q = "?lat=" + pickupPoint.lat + "&lng=" + pickupPoint.lng + (selectedRideType && selectedRideType.id ? "&service_id=" + selectedRideType.id : "");
+    api("/ride/nearby-drivers" + q).then(function (r) {
+      carsBusy = false;
+      var b = r.body || {};
+      if (!r.ok) return;
+      if (b.enabled === false) { carsOff = true; clearCars(); setTimeout(function () { carsOff = false; }, 120000); return; }
+      showCars(b.drivers || []);
+    }).catch(function () { carsBusy = false; });
+  }
+  setInterval(pollCars, 5000);
+
   function setPoint(which, latlng) {
     var p = { lat: Number(latlng.lat), lng: Number(latlng.lng) };
     if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return;
     if (which === "pickup") {
       pickupPoint = p;
       if (pickupMarker) moveMapMarker(pickupMarker, p); else pickupMarker = createMapMarker(p, "pickup");
+      setTimeout(pollCars, 400);
     } else if (which === "dropoff") {
       dropoffPoint = p;
       if (dropoffMarker) moveMapMarker(dropoffMarker, p); else dropoffMarker = createMapMarker(p, "dropoff");
@@ -1620,6 +1673,7 @@
   function clearTripMarkers() { tripMarkers.forEach(removeMapMarker); tripMarkers = []; }
   function drawTripMap(trip) {
     if (!rideMap) return;
+    clearCars();
     var pts = [];
     if (!pickupMarker && trip.pickup && trip.pickup.lat != null) { var a = createMapMarker({ lat: Number(trip.pickup.lat), lng: Number(trip.pickup.lng) }, "pickup"); if (a) tripMarkers.push(a); }
     if (!dropoffMarker && trip.dropoff && trip.dropoff.lat != null) { var b = createMapMarker({ lat: Number(trip.dropoff.lat), lng: Number(trip.dropoff.lng) }, "dropoff"); if (b) tripMarkers.push(b); }
@@ -2345,7 +2399,7 @@
     estimateTimer = setTimeout(runEstimate, 500);
   }
   function selectRideType(type, card) {
-    selectedRideType = type;
+    selectedRideType = type; setTimeout(pollCars, 200);
     Array.prototype.forEach.call($("fareOptions").children, function (el) { el.classList.remove("selected"); el.setAttribute("aria-checked", "false"); });
     card.classList.add("selected"); card.setAttribute("aria-checked", "true");
     var payment = $("ridePayment"), chips = $("payChips"); payment.innerHTML = ""; chips.innerHTML = "";

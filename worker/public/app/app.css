@@ -190,6 +190,9 @@ body { min-height:100dvh; background:#f4f5f6; }
 .drop-map-marker-passenger::before { content: ""; position: absolute; top: -9px; width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 12px solid #2478e5; transform: rotate(var(--marker-heading, 0deg)); transform-origin: 50% 24px; }
 .drop-map-marker-driver { width: 46px; height: 46px; }
 .drop-map-marker-driver img { width: 46px; height: 46px; }
+.drop-map-marker-car { width: 34px; height: 34px; pointer-events: none; }
+.drop-map-marker-car img { width: 34px; height: 34px; }
+.drop-map-marker-car .drop-map-dot { display: block; width: 14px; height: 14px; border-radius: 50%; background: #1a1a1a; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); margin: 10px; }
 
 
 /* Multi-stop passenger booking */
