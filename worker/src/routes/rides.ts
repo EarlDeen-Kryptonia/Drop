@@ -15,6 +15,7 @@ import { requireWebOrBearer } from "../auth/web-or-bearer";
 import { currencyInfo, userCurrency } from "../lib/currency";
 import { readBody, validationFailed } from "../lib/legacy";
 import { quoteRide, listRideTypes } from "../lib/ride-pricing";
+import { nearbyCars } from "../lib/nearby-drivers";
 import { checkWindow, noteScheduled, rideWhen, scheduledSettings } from "../lib/scheduled";
 import { checkCourierLimits, courierInput, courierSettings, createCourierOrder, senderCourierView } from "../lib/courier";
 import { AIRPORT_COLS, AIRPORT_JOIN, airportFare, airportView, pickPriceRule } from "../lib/airports";
@@ -127,6 +128,15 @@ rideRoutes.get("/ride/types", ...mw, async (c) => {
   const r = await listRideTypes(c.get("db"), { lat, lng });
   const eta = (await etaSettings(c.get("db"))).rider;
   return c.json(r.ok ? { status: true, ride_types: r.ride_types.map((t) => (eta ? t : { ...t, pickup_eta_minutes: null })) } : { status: true, ride_types: [], message: r.message });
+});
+
+/** Cars of drivers who are online and free near a point, for the passenger map. Query: lat, lng, optional service_id. */
+rideRoutes.get("/ride/nearby-drivers", ...mw, async (c) => {
+  const lat = Number(c.req.query("lat")), lng = Number(c.req.query("lng"));
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return validationFailed(c, { location: ["Location is missing."] });
+  const sid = Number(c.req.query("service_id"));
+  const r = await nearbyCars(c.get("db"), { lat, lng, serviceId: Number.isInteger(sid) && sid > 0 ? sid : null });
+  return c.json({ status: true, enabled: r.enabled, refresh_seconds: 5, drivers: r.cars });
 });
 
 /** Passenger-visible route-stop limit. Zero disables additional stops. */

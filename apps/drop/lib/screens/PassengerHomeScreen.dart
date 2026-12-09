@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:latlong2/latlong.dart' show LatLng;
+import 'package:latlong2/latlong.dart' show Distance, LatLng;
 import 'package:share_plus/share_plus.dart';
 
 import '../main.dart' show sharedPref;
@@ -129,6 +129,60 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
       _checkTransfers();
       _checkExtras();
     });
+    _carsTimer = Timer.periodic(const Duration(seconds: 5), (_) => _loadCars());
+  }
+
+  // Nearby cars: online, free drivers around the pickup, shown while the passenger is choosing a ride.
+  Timer? _carsTimer;
+  List<Map<String, dynamic>> _cars = [];
+  final Map<String, double> _carHeading = {};
+  bool _carsBusy = false;
+  bool _carsOff = false;
+
+  Future<void> _loadCars() async {
+    final p = pickup;
+    final looking = phase == _Phase.plan || phase == _Phase.choose;
+    if (!mounted || _carsBusy || _carsOff) return;
+    if (!looking || p == null) {
+      if (_cars.isNotEmpty) setState(() => _cars = []);
+      return;
+    }
+    if (WidgetsBinding.instance.lifecycleState != null && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    _carsBusy = true;
+    try {
+      final r = await RideApi.nearbyDrivers(p.latitude, p.longitude, serviceId: phase == _Phase.choose ? selectedType : homeType);
+      if (!mounted) return;
+      if (r['enabled'] == false) {
+        // An admin switched it off: stop asking for a while.
+        _carsOff = true;
+        Timer(const Duration(minutes: 2), () => _carsOff = false);
+        setState(() => _cars = []);
+        return;
+      }
+      const dist = Distance();
+      final next = _l(r['drivers']).map(_m).toList();
+      for (final c in next) {
+        final id = c['id'].toString();
+        final here = LatLng(_d(c['lat']), _d(c['lng']));
+        final given = c['heading'];
+        if (given is num) {
+          _carHeading[id] = given.toDouble();
+          continue;
+        }
+        for (final old in _cars) {
+          if (old['id'].toString() != id) continue;
+          final before = LatLng(_d(old['lat']), _d(old['lng']));
+          if (dist(before, here) > 3) _carHeading[id] = dist.bearing(before, here);
+        }
+      }
+      final ids = next.map((c) => c['id'].toString()).toSet();
+      _carHeading.removeWhere((k, _) => !ids.contains(k));
+      setState(() => _cars = next);
+    } catch (_) {
+      // Cars are a nicety. A failed refresh just keeps the last ones.
+    } finally {
+      _carsBusy = false;
+    }
   }
 
   Timer? _transferTimer;
@@ -216,6 +270,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     _poll?.cancel();
     _cashPoll?.cancel();
     _transferTimer?.cancel();
+    _carsTimer?.cancel();
     _idle?.cancel();
     _search.dispose();
     super.dispose();
@@ -360,6 +415,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
         });
       }
     } catch (_) {}
+    _loadCars();
     try {
       final seen = <String>{};
       final out = <Map<String, dynamic>>[];
@@ -1062,6 +1118,12 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
           final stop = additionalStops[i];
           out.add(DropMarker(id: 'stop-${i + 1}', title: 'Stop ${i + 1}', color: Colors.orange, point: LatLng(_d(stop['lat']), _d(stop['lng']))));
         }
+      }
+    }
+    if (phase == _Phase.plan || phase == _Phase.choose) {
+      for (final c in _cars) {
+        final id = c['id'].toString();
+        out.add(DropMarker(id: 'car-$id', title: '', color: Colors.blueGrey, point: LatLng(_d(c['lat']), _d(c['lng'])), iconKey: c['map_icon']?.toString() ?? 'car', heading: _carHeading[id] ?? 0, glide: true));
       }
     }
     // The passenger: an arrow that moves with the phone and turns as it turns.

@@ -103,6 +103,7 @@
     { id: "maps", label: "Maps", group: "Operations", perm: "map_settings list", render: pageMaps },
     { id: "order-ride", label: "Order Ride", group: "Operations", perm: "ride_order list", render: pageOrderRide },
     { id: "route-stops", label: "Route stops", group: "Operations", perm: "ride_order list", render: pageRouteStops },
+    { id: "nearby-cars", label: "Nearby cars on map", group: "Operations", perm: "ride_order list", render: pageNearbyCars },
     { id: "brand", label: "Brand & web app", group: "System", perm: "brand list", render: pageBrand },
     { id: "push", label: "Push notifications", group: "System", perm: "push_settings list", render: pagePush },
     { id: "push-templates", label: "Push templates", group: "System", perm: "push_template list", render: pagePushTemplates },
@@ -368,6 +369,41 @@
     });
   }
 
+
+  // ---------- Nearby cars on the passenger map ----------
+  function pageNearbyCars(root) {
+    loading(root);
+    api("GET", "/admin/nearby-drivers-settings").then(function (r) {
+      var d = r.body && r.body.data;
+      root.textContent = "";
+      root.appendChild(head("Nearby cars on map", "Show passengers the cars of online drivers around them while they choose a ride."));
+      if (!r.ok || !d) { root.appendChild(h("p", { class: "msg err", text: errText(r) })); return; }
+      var on = h("select", null, h("option", { value: "1", text: "On: passengers see nearby cars" }), h("option", { value: "0", text: "Off: no cars on the map" }));
+      on.value = d.enabled ? "1" : "0";
+      var max = h("input", { type: "number", min: "0", max: "50", step: "1", value: String(d.max) });
+      var out = h("p", { class: "msg", "aria-live": "polite" });
+      var card = h("div", { class: "card" },
+        h("h3", { text: "Cars on the passenger map" }),
+        h("p", { class: "muted", text: "Only drivers who are online, approved, free and have shared their position in the last 2 minutes are shown, within the nearby driver radius. Passengers never see names or exact positions." }),
+        field("Show nearby cars", on),
+        field("Most cars shown at once (0 to 50)", max),
+        out);
+      if (can("ride_order edit")) {
+        var save = h("button", { text: "Save", class: "small" });
+        save.addEventListener("click", function () {
+          var n = Number(max.value);
+          if (!Number.isInteger(n) || n < 0 || n > 50) { msg(out, "Enter a whole number from 0 to 50."); return; }
+          save.disabled = true;
+          api("PUT", "/admin/nearby-drivers-settings", { enabled: on.value === "1", max: n }).then(function (x) {
+            save.disabled = false;
+            if (x.ok) { toast("Saved"); pageNearbyCars(root); } else msg(out, errText(x));
+          });
+        });
+        card.appendChild(save);
+      } else card.appendChild(h("p", { class: "muted", text: "You have view-only access to this setting." }));
+      root.appendChild(card);
+    });
+  }
 
   // ---------- Multi-stop route settings ----------
   function pageRouteStops(root) {

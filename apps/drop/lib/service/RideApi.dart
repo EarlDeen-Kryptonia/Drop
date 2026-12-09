@@ -214,6 +214,10 @@ class RideApi {
   /// Ride types open at the passenger's location, with drivers nearby (no fares yet).
   static Future<Map<String, dynamic>> rideTypes(double lat, double lng) => _get('ride/types?lat=$lat&lng=$lng');
 
+  /// Cars of drivers who are online and free near a point (no names or personal details). `enabled` is false when an admin has switched it off.
+  static Future<Map<String, dynamic>> nearbyDrivers(double lat, double lng, {int? serviceId}) =>
+      _get('ride/nearby-drivers?lat=$lat&lng=$lng${serviceId == null ? '' : '&service_id=$serviceId'}');
+
   /// The passenger's open ride, or null inside `data`.
   static Future<Map<String, dynamic>> current() => _get('ride/current');
 
