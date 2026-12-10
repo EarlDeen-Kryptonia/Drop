@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../service/net/reconnect_retry.dart';
 import '../../service/DriverApplicationApi.dart' show ApiFailure;
 import '../../service/RideApi.dart';
 import '../../widgets/drop_car_loader.dart';
@@ -21,6 +22,7 @@ class DropScheduledScreen extends StatefulWidget {
 }
 
 class _DropScheduledScreenState extends State<DropScheduledScreen> {
+  late final ReconnectRetry _reconnect;
   List<Map<String, dynamic>> _rides = [];
   Map<String, dynamic> _settings = {};
   bool _loading = true;
@@ -30,7 +32,14 @@ class _DropScheduledScreenState extends State<DropScheduledScreen> {
   @override
   void initState() {
     super.initState();
+    _reconnect = ReconnectRetry(hasError: () => mounted && _error != null, retry: () => _load());
     _load();
+  }
+
+  @override
+  void dispose() {
+    _reconnect.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {

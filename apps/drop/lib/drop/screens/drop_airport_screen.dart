@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../service/net/reconnect_retry.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../service/AirportTransfer.dart';
@@ -25,6 +26,7 @@ class DropAirportScreen extends StatefulWidget {
 }
 
 class _DropAirportScreenState extends State<DropAirportScreen> {
+  late final ReconnectRetry _reconnect;
   bool _loading = true;
   String? _loadError;
   AirportConfig _config = const AirportConfig(airports: [], fields: {});
@@ -48,6 +50,7 @@ class _DropAirportScreenState extends State<DropAirportScreen> {
   @override
   void initState() {
     super.initState();
+    _reconnect = ReconnectRetry(hasError: () => mounted && _loadError != null, retry: () => _load());
     _place = widget.pickup;
     _placeAddress = widget.pickupAddress;
     _load();
@@ -58,6 +61,7 @@ class _DropAirportScreenState extends State<DropAirportScreen> {
     for (final c in _controllers.values) {
       c.dispose();
     }
+    _reconnect.dispose();
     super.dispose();
   }
 

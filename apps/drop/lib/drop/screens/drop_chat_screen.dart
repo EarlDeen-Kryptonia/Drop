@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../service/net/reconnect_retry.dart';
 import 'dart:io';
 import 'dart:math';
 
@@ -60,6 +61,7 @@ class DropChatScreen extends StatefulWidget {
 }
 
 class _DropChatScreenState extends State<DropChatScreen> with WidgetsBindingObserver {
+  late final ReconnectRetry _reconnect;
   final List<Map<String, dynamic>> _messages = [];
   final List<_Local> _locals = [];
   final _text = TextEditingController();
@@ -101,6 +103,7 @@ class _DropChatScreenState extends State<DropChatScreen> with WidgetsBindingObse
   @override
   void initState() {
     super.initState();
+    _reconnect = ReconnectRetry(hasError: () => mounted && _loadError != null, retry: () => _load());
     WidgetsBinding.instance.addObserver(this);
     _peerName = widget.peerNameHint ?? '';
     _playerSubs.addAll([
@@ -128,6 +131,7 @@ class _DropChatScreenState extends State<DropChatScreen> with WidgetsBindingObse
     _recorder.dispose();
     _text.dispose();
     _scroll.dispose();
+    _reconnect.dispose();
     super.dispose();
   }
 

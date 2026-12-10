@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../service/net/reconnect_retry.dart';
 import 'package:intl/intl.dart';
 
 import '../../service/RideApi.dart';
@@ -21,6 +22,7 @@ class DropTripsScreen extends StatefulWidget {
 }
 
 class _DropTripsScreenState extends State<DropTripsScreen> {
+  late final ReconnectRetry _reconnect;
   List<Map<String, dynamic>> _trips = [];
   bool _loading = true;
   String? _error;
@@ -29,7 +31,14 @@ class _DropTripsScreenState extends State<DropTripsScreen> {
   @override
   void initState() {
     super.initState();
+    _reconnect = ReconnectRetry(hasError: () => mounted && _error != null, retry: () => _load());
     _load();
+  }
+
+  @override
+  void dispose() {
+    _reconnect.dispose();
+    super.dispose();
   }
 
   List<Map<String, dynamic>> _parse(dynamic data) => ((data as List?) ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
