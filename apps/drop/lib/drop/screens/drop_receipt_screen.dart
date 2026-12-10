@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../service/net/reconnect_retry.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
@@ -23,6 +24,7 @@ class DropReceiptScreen extends StatefulWidget {
 }
 
 class _DropReceiptScreenState extends State<DropReceiptScreen> {
+  late final ReconnectRetry _reconnect;
   Map<String, dynamic>? _r;
   String? _error;
   bool _loading = true;
@@ -31,7 +33,14 @@ class _DropReceiptScreenState extends State<DropReceiptScreen> {
   @override
   void initState() {
     super.initState();
+    _reconnect = ReconnectRetry(hasError: () => mounted && _error != null, retry: () => _load());
     _load();
+  }
+
+  @override
+  void dispose() {
+    _reconnect.dispose();
+    super.dispose();
   }
 
   /// A finished trip's receipt does not change, so the saved copy opens at once and works offline.

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../service/net/reconnect_retry.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -30,6 +31,7 @@ class DriverApplicationScreen extends StatefulWidget {
 }
 
 class _DriverApplicationScreenState extends State<DriverApplicationScreen> {
+  late final ReconnectRetry _reconnect;
   bool loading = true;
   bool busy = false;
   String? loadError;
@@ -56,6 +58,7 @@ class _DriverApplicationScreenState extends State<DriverApplicationScreen> {
   @override
   void initState() {
     super.initState();
+    _reconnect = ReconnectRetry(hasError: () => mounted && loadError != null, retry: () => _load(first: true));
     _load(first: true);
   }
 
@@ -64,6 +67,7 @@ class _DriverApplicationScreenState extends State<DriverApplicationScreen> {
     for (final c in [firstName, lastName, licenceYears, make, model, colour, year, plate, seats]) {
       c.dispose();
     }
+    _reconnect.dispose();
     super.dispose();
   }
 

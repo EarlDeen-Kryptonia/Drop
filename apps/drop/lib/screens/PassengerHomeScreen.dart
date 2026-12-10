@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import '../service/net/connectivity_service.dart';
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
@@ -130,6 +132,97 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
       _checkExtras();
     });
     _carsTimer = Timer.periodic(const Duration(seconds: 5), (_) => _loadCars());
+    // Ride types switched on or off by an admin show up here within seconds, and at once when the app returns or the connection comes back.
+    _typesTimer = Timer.periodic(const Duration(seconds: 8), (_) => _syncTypes());
+    _seenRecoveries = ConnectivityService.instance.recoveries.value;
+    ConnectivityService.instance.recoveries.addListener(_onRecovered);
+  }
+
+  Timer? _typesTimer;
+  bool _typesBusy = false;
+  int _seenRecoveries = 0;
+  LatLng? _quotedDrop;
+
+  void _onRecovered() {
+    final n = ConnectivityService.instance.recoveries.value;
+    if (n == _seenRecoveries) return;
+    _seenRecoveries = n;
+    _syncTypes(force: true);
+    _loadCars();
+  }
+
+  String _typeKey(List<dynamic> list) => (list.map((t) => (_m(t)['id'] as num).toInt()).toList()..sort()).join(',');
+
+  /// Keeps the ride types on screen the same as what DROP offers right now. A cheap check first; only when
+  /// the set of ride types changed does it price the trip again, so the person never has to close the app.
+  Future<void> _syncTypes({bool force = false}) async {
+    final p = pickup;
+    if (!mounted || p == null || _typesBusy) return;
+    if (phase != _Phase.plan && phase != _Phase.choose) return;
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (!force && life != null && life != AppLifecycleState.resumed) return;
+    _typesBusy = true;
+    try {
+      final r = await RideApi.rideTypes(p.latitude, p.longitude);
+      if (!mounted) return;
+      final fresh = _l(r['ride_types']);
+      if (phase == _Phase.plan || phase == _Phase.choose) {
+        if (jsonEncode(fresh) != jsonEncode(homeTypes)) {
+          final t = fresh.map(_m).toList();
+          setState(() {
+            homeTypes = t;
+            if (homeType == null || !t.any((x) => (x['id'] as num).toInt() == homeType)) homeType = t.isEmpty ? null : (t.first['id'] as num).toInt();
+          });
+        }
+      }
+      if (phase == _Phase.choose && !busy && _typeKey(fresh) != _typeKey(_l(quote['ride_types']))) await _refreshQuote();
+    } catch (_) {
+      // Offline or slow: keep what is on screen, the next check tries again.
+    } finally {
+      _typesBusy = false;
+    }
+  }
+
+  /// Prices the same trip again after the ride types changed. Keeps the chosen ride type if it is still offered.
+  Future<void> _refreshQuote() async {
+    final d = _quotedDrop;
+    final p = pickup;
+    if (d == null || p == null || phase != _Phase.choose) return;
+    try {
+      final q = await RideApi.estimate(
+        pickupLat: p.latitude,
+        pickupLng: p.longitude,
+        pickupAddress: pickupAddress,
+        dropLat: d.latitude,
+        dropLng: d.longitude,
+        dropAddress: dropAddress,
+        stops: List<Map<String, dynamic>>.from(additionalStops),
+        scheduledAt: scheduledFor == null ? null : DropSchedule.apiTime(scheduledFor!),
+      );
+      if (!mounted || phase != _Phase.choose) return;
+      final types = _l(q['ride_types']);
+      if (types.isEmpty) {
+        setState(() {
+          quote = q;
+          selectedType = null;
+          extras.clear();
+          phase = _Phase.plan;
+        });
+        _say('No ride types are available for this trip right now.');
+        return;
+      }
+      final kept = types.any((t) => (_m(t)['id'] as num).toInt() == selectedType);
+      setState(() {
+        quote = q;
+        if (!kept) {
+          extras.clear();
+          _pickType(_m(types.first));
+        }
+      });
+      if (!kept) _say('That ride type is no longer available. We picked another for you.');
+    } on ApiFailure {
+      // Keep the current prices; the next check tries again.
+    }
   }
 
   // Nearby cars: online, free drivers around the pickup, shown while the passenger is choosing a ride.
@@ -271,6 +364,8 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     _cashPoll?.cancel();
     _transferTimer?.cancel();
     _carsTimer?.cancel();
+    _typesTimer?.cancel();
+    ConnectivityService.instance.recoveries.removeListener(_onRecovered);
     _idle?.cancel();
     _search.dispose();
     super.dispose();
@@ -278,7 +373,11 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && phase == _Phase.trip) _tick();
+    if (state == AppLifecycleState.resumed) {
+      if (phase == _Phase.trip) _tick();
+      _syncTypes(force: true);
+      _loadCars();
+    }
   }
 
   void _say(String m) {
@@ -615,6 +714,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
         scheduledAt: scheduledFor == null ? null : DropSchedule.apiTime(scheduledFor!),
       );
       dropAddress = drop;
+      _quotedDrop = center;
       final types = _l(quote['ride_types']);
       if (types.isEmpty) {
         _say('No ride types are available for this trip right now.');

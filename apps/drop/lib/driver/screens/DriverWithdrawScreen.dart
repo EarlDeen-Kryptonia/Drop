@@ -1,4 +1,5 @@
 import 'package:drop/service/DriverApplicationApi.dart';
+import '../../service/net/reconnect_retry.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -17,6 +18,7 @@ class DriverWithdrawScreen extends StatefulWidget {
 }
 
 class _DriverWithdrawScreenState extends State<DriverWithdrawScreen> {
+  late final ReconnectRetry _reconnect;
   final TextEditingController amount = TextEditingController();
   Map<String, dynamic> d = {};
   bool loading = true;
@@ -26,12 +28,14 @@ class _DriverWithdrawScreenState extends State<DriverWithdrawScreen> {
   @override
   void initState() {
     super.initState();
+    _reconnect = ReconnectRetry(hasError: () => mounted && error != null, retry: () => _load());
     _load();
   }
 
   @override
   void dispose() {
     amount.dispose();
+    _reconnect.dispose();
     super.dispose();
   }
 

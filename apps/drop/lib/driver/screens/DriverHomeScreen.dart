@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../service/net/reconnect_retry.dart';
 import 'dart:math' as math;
 
 import 'package:drop/service/DriverApplicationApi.dart';
@@ -53,6 +54,7 @@ class DriverHomeScreen extends StatefulWidget {
 }
 
 class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBindingObserver {
+  late final ReconnectRetry _reconnect;
   bool loading = true;
   bool busy = false;
   String? loadError;
@@ -93,6 +95,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
   @override
   void initState() {
     super.initState();
+    _reconnect = ReconnectRetry(hasError: () => mounted && loadError != null, retry: () => _load(resume: true));
     WidgetsBinding.instance.addObserver(this);
     _loadProfile();
     // The map shell draws from the last saved settings at once (also offline); fresh settings replace them when they arrive.
@@ -120,6 +123,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _live.dispose();
+    _reconnect.dispose();
     super.dispose();
   }
 

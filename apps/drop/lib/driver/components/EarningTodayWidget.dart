@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../service/net/reconnect_retry.dart';
 
 import '../main.dart';
 import '../network/RestApis.dart';
@@ -22,6 +23,15 @@ class EarningTodayWidgetState extends State<EarningTodayWidget> {
   void initState() {
     super.initState();
     init();
+    _reconnect = ReconnectRetry(hasError: () => mounted && !loading && failed, retry: init);
+  }
+
+  late final ReconnectRetry _reconnect;
+
+  @override
+  void dispose() {
+    _reconnect.dispose();
+    super.dispose();
   }
 
   /// Own loading flag: the shared one is flipped by the other tabs and could leave this spinner stuck.

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../service/net/reconnect_retry.dart';
 import '../../service/DriverApplicationApi.dart';
 import '../../utils/Colors.dart';
 import '../../drop/design/drop_theme.dart';
@@ -16,6 +17,7 @@ class DropHelpScreen extends StatefulWidget {
 }
 
 class _DropHelpScreenState extends State<DropHelpScreen> {
+  late final ReconnectRetry _reconnect;
   List<Map<String, dynamic>> items = [];
   bool loading = true;
   String? error;
@@ -23,7 +25,14 @@ class _DropHelpScreenState extends State<DropHelpScreen> {
   @override
   void initState() {
     super.initState();
+    _reconnect = ReconnectRetry(hasError: () => mounted && error != null, retry: () => _load());
     _load();
+  }
+
+  @override
+  void dispose() {
+    _reconnect.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -154,6 +163,7 @@ class _ComplaintThread extends StatefulWidget {
 }
 
 class _ComplaintThreadState extends State<_ComplaintThread> {
+  late final ReconnectRetry _reconnect;
   Map<String, dynamic> d = {};
   final reply = TextEditingController();
   bool loading = true;
@@ -163,12 +173,14 @@ class _ComplaintThreadState extends State<_ComplaintThread> {
   @override
   void initState() {
     super.initState();
+    _reconnect = ReconnectRetry(hasError: () => mounted && error != null, retry: () => _load());
     _load();
   }
 
   @override
   void dispose() {
     reply.dispose();
+    _reconnect.dispose();
     super.dispose();
   }
 
