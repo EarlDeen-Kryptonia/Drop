@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../design/drop_design.dart';
+import 'drop_glass.dart';
 
 /// Shared building blocks for the driver ride screens: request card, trip sheet, receipt and wallet.
 /// Everything here is presentation only: no API calls and no business rules.
@@ -27,27 +28,26 @@ class DropSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = dropIsDark(context);
-    return Container(
+    return DropGlassSurface(
       margin: margin,
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * maxHeightFactor),
+      radius: 34,
+      strong: true,
+      lifted: true,
       padding: padding,
-      decoration: BoxDecoration(
-        color: dark ? DropColors.nightSurface : Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 18, offset: Offset(0, -4))],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 40,
-            height: 4,
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(color: DropColors.mutedText(context).withValues(alpha: 0.4), borderRadius: BorderRadius.circular(2)),
-          ),
-          Flexible(child: SingleChildScrollView(child: child)),
-        ],
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * maxHeightFactor),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(color: DropColors.mutedText(context).withValues(alpha: 0.4), borderRadius: BorderRadius.circular(2)),
+            ),
+            Flexible(child: SingleChildScrollView(child: child)),
+          ],
+        ),
       ),
     );
   }
@@ -254,21 +254,11 @@ class DropRoundAction extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
-      child: Material(
-        color: c.withValues(alpha: 0.12),
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onPressed,
-          child: SizedBox(width: 48, height: 48, child: Icon(icon, color: c)),
-        ),
-      ),
+      child: DropGlassIconButton(icon: icon, onTap: onPressed, size: 48, iconColor: c),
     );
   }
 }
 
-/// A compact button that never wraps its label: it scales the text down instead.
-/// [primary] fills with the brand colour; otherwise it is outlined. [danger] makes it red.
 class DropActionButton extends StatelessWidget {
   const DropActionButton({super.key, required this.label, required this.onPressed, this.icon, this.primary = false, this.danger = false, this.loading = false});
 
@@ -281,46 +271,41 @@ class DropActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final base = danger ? Colors.red : DropColors.primary;
-    final content = loading
-        ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: primary ? Colors.white : base))
-        : FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[Icon(icon, size: 20), const SizedBox(width: 8)],
-                Text(label, maxLines: 1, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              ],
+    // Primary = glossy glass in the brand colour (red when it is a destructive action); the secondary
+    // button is plain frosted glass, with red text when it is destructive.
+    if (primary) {
+      return DropGlassButton(label: label, icon: icon, loading: loading, onPressed: onPressed, tone: danger ? DropGlassTone.danger : DropGlassTone.accent);
+    }
+    final fg = danger ? Colors.red : DropColors.text(context);
+    final enabled = onPressed != null && !loading;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      child: Opacity(
+        opacity: onPressed == null && !loading ? 0.5 : 1,
+        child: DropGlassSurface(
+          radius: 28,
+          strong: true,
+          blur: 18,
+          onTap: enabled ? onPressed : null,
+          child: SizedBox(
+            height: 56,
+            width: double.infinity,
+            child: Center(
+              child: loading
+                  ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: fg))
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (icon != null) ...[Icon(icon, size: 20, color: fg), const SizedBox(width: 8)],
+                        Text(label, maxLines: 1, style: TextStyle(color: fg, fontSize: 16, fontWeight: FontWeight.w800)),
+                      ]),
+                    ),
             ),
-          );
-    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(DropRadius.button));
-    return SizedBox(
-      height: 56,
-      width: double.infinity,
-      child: primary
-          ? FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: base,
-                foregroundColor: Colors.white,
-                disabledBackgroundColor: base.withValues(alpha: 0.45),
-                disabledForegroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                shape: shape,
-              ),
-              onPressed: loading ? null : onPressed,
-              child: content,
-            )
-          : OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: danger ? Colors.red : DropColors.text(context),
-                side: BorderSide(color: danger ? Colors.red : DropColors.mutedText(context).withValues(alpha: 0.5), width: 1.3),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                shape: shape,
-              ),
-              onPressed: loading ? null : onPressed,
-              child: content,
-            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -413,7 +398,7 @@ class _DropSwipeDecisionState extends State<DropSwipeDecision> with SingleTicker
   Widget build(BuildContext context) {
     final p = (_dy.abs() / widget.threshold).clamp(0.0, 1.0);
     final accept = _dy > 0;
-    final tint = accept ? DropColors.success : Colors.red;
+    final tone = accept ? DropGlassTone.success : DropGlassTone.danger;
     return GestureDetector(
       behavior: HitTestBehavior.deferToChild,
       onVerticalDragUpdate: _update,
@@ -426,18 +411,25 @@ class _DropSwipeDecisionState extends State<DropSwipeDecision> with SingleTicker
             if (p > 0)
               Positioned.fill(
                 child: IgnorePointer(
-                  child: Container(
-                    margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(color: tint.withValues(alpha: 0.25 + 0.55 * p), borderRadius: BorderRadius.circular(24)),
-                    child: Opacity(
-                      opacity: p,
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(accept ? Icons.check_circle : Icons.cancel, color: Colors.white, size: 56),
-                        const SizedBox(height: 6),
-                        Text(_armed ? (accept ? 'Release to accept' : 'Release to decline') : (accept ? 'Keep going to accept' : 'Keep going to decline'),
-                            style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
-                      ]),
+                  child: Opacity(
+                    opacity: (0.35 + 0.65 * p).clamp(0.0, 1.0),
+                    child: DropGlassSurface(
+                      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      radius: 34,
+                      tone: tone,
+                      blur: 14,
+                      lifted: true,
+                      child: Center(
+                        child: Transform.scale(
+                          scale: 0.85 + 0.15 * p + (_armed ? 0.06 : 0),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(accept ? Icons.check_circle : Icons.cancel, color: DropGlass.onAccent, size: 56),
+                            const SizedBox(height: 6),
+                            Text(_armed ? (accept ? 'Release to accept' : 'Release to decline') : (accept ? 'Keep going to accept' : 'Keep going to decline'),
+                                style: const TextStyle(color: DropGlass.onAccent, fontSize: 18, fontWeight: FontWeight.w800)),
+                          ]),
+                        ),
+                      ),
                     ),
                   ),
                 ),

@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
 import '../../drop/design/drop_theme.dart';
+import 'drop_glass.dart';
 
 
 /// The horizontal row of ride types on the passenger home sheet: a vehicle picture, the name and the seats.
@@ -11,6 +12,13 @@ class DropRideTypeStrip extends StatelessWidget {
   final ValueChanged<Map<String, dynamic>> onTap;
 
   const DropRideTypeStrip({Key? key, required this.types, required this.selected, required this.onTap}) : super(key: key);
+
+  /// The chosen ride type is a blue-tinted glass chip; the others sit flat on the sheet.
+  static Widget _chip(bool on, Widget child) {
+    const pad = EdgeInsets.symmetric(horizontal: 12, vertical: 8);
+    if (!on) return Padding(padding: pad, child: child);
+    return DropGlassSurface(radius: 22, tone: DropGlassTone.selected, shadow: false, blur: 10, padding: pad, child: child);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -29,17 +37,16 @@ class DropRideTypeStrip extends StatelessWidget {
             onTap: () => onTap(t),
             child: Opacity(
               opacity: free ? 1 : 0.45,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(color: on ? const Color(0xFFD6EEFB) : Colors.transparent, borderRadius: BorderRadius.circular(16)),
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              child: _chip(
+                on,
+                Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                   _TypeIcon(iconUrl: t['icon_url']?.toString() ?? '', mapIcon: t['map_icon']?.toString() ?? 'car'),
                   const SizedBox(height: 4),
                   Row(mainAxisSize: MainAxisSize.min, children: [
                     Text('${t['name']}', style: TextStyle(fontWeight: on ? FontWeight.w800 : FontWeight.w600, fontSize: 14)),
                     const SizedBox(width: 6),
                     Icon(Icons.person, size: 14, color: DropTheme.muted),
-                    Text('${t['capacity'] ?? ''}', style: TextStyle(fontSize: 13, color: Colors.grey.shade800)),
+                    Text('${t['capacity'] ?? ''}', style: TextStyle(fontSize: 13, color: DropTheme.muted)),
                   ]),
                 ]),
               ),
