@@ -13,6 +13,7 @@ import { borderProblem } from "../lib/region";
 import { ALL_PERMISSIONS } from "../lib/permissions";
 import { getSetting } from "../lib/driver-application";
 import { nearbyMapSettings } from "../lib/nearby-drivers";
+import { viewingEnabled } from "../lib/request-views";
 
 export const adminCatalogRoutes = new Hono<AppEnv>();
 type C = Context<AppEnv>;
@@ -523,14 +524,17 @@ adminCatalogRoutes.put("/admin/ride-stop-settings", ...guard("ride_order edit"),
 
 /** Whether passengers see nearby cars on the map, and how many at most. */
 adminCatalogRoutes.get("/admin/nearby-drivers-settings", ...guard("ride_order list"), async (c) => {
-  return c.json({ data: await nearbyMapSettings(c.get("db")) });
+  const db = c.get("db");
+  return c.json({ data: { ...(await nearbyMapSettings(db)), viewing_enabled: await viewingEnabled(db) } });
 });
 
 adminCatalogRoutes.put("/admin/nearby-drivers-settings", ...guard("ride_order edit"), async (c) => {
-  const p = z.object({ enabled: z.union([z.boolean(), z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true")]), max: z.coerce.number().int().min(0).max(50) }).safeParse(await readBody(c));
+  const p = z.object({ enabled: z.union([z.boolean(), z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true")]), max: z.coerce.number().int().min(0).max(50), viewing_enabled: z.union([z.boolean(), z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true")]).optional() }).safeParse(await readBody(c));
   if (!p.success) return validationFailed(c, zodErrors(p.error));
   const db = c.get("db");
-  for (const [k, v] of [["nearby_drivers_map_enabled", p.data.enabled ? 1 : 0], ["nearby_drivers_map_max", p.data.max]] as const) {
+  const writes: [string, number][] = [["nearby_drivers_map_enabled", p.data.enabled ? 1 : 0], ["nearby_drivers_map_max", p.data.max]];
+  if (p.data.viewing_enabled !== undefined) writes.push(["drivers_viewing_enabled", p.data.viewing_enabled ? 1 : 0]);
+  for (const [k, v] of writes) {
     await db.query("insert into app.settings (key, value) values ($1, $2::jsonb) on conflict (key) do update set value=excluded.value", [k, JSON.stringify(v)]);
   }
   await audit(c, "nearby_drivers_map_update", "nearby_drivers_map", p.data);

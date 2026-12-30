@@ -1,3 +1,4 @@
+import { recordViews } from "../lib/request-views";
 import { etaSettings, rideEta } from "../lib/eta";
 import { driverReceipt } from "../lib/receipt";
 import { Hono, type Context } from "hono";
@@ -130,6 +131,8 @@ driverRideRoutes.get("/driver/requests", ...mw, async (c) => {
   const rule = await ruleOf(c, prof?.service_id);
   // Two independent switches: a driver with standard requests OFF sees none; bids come only if passenger bids are ON (or a negotiation is already running).
   const preferences = await driverPreferences(db, me.id);
+  // Having a request in this list means it is on the driver's screen: the passenger's "drivers viewing" count reads this.
+  if (preferences.accepts_standard) await recordViews(db, me.id, rows.map((r) => Number(r.id)));
   return c.json({
     status: true, active: null, preferences,
     requests: preferences.accepts_standard ? rows.map((r) => hideEta(request(r, rule))) : [],

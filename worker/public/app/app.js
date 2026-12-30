@@ -1605,6 +1605,30 @@
     if (extra) row.append(el("span", "trip-stop-state", extra));
     return row;
   }
+  // "N drivers viewing": overlapping profile photos (two, then +N), a count and a live marker. Photos only, never names.
+  function viewingCard(v) {
+    var n = Math.max(0, Math.round(Number(v.count))), photos = Array.isArray(v.photos) ? v.photos : [];
+    var card = el("div", "trip-viewing"), faces = el("div", "trip-faces");
+    var shown = n > 3 ? 2 : Math.min(n, 3);
+    for (var i = 0; i < shown; i++) {
+      var face = el("span", "trip-face trip-face-" + (i % 3));
+      if (photos[i]) {
+        var img = el("img", ""); img.src = photos[i]; img.alt = "";
+        img.onerror = function (ev) { ev.target.remove(); };
+        face.append(img);
+      }
+      faces.append(face);
+    }
+    if (n > 3) faces.append(el("span", "trip-face trip-face-more", "+" + (n - 2)));
+    var text = el("div", "trip-viewing-text");
+    var head = el("div", "trip-viewing-head");
+    if (n > 0) head.append(el("span", "trip-viewing-n", String(n)));
+    head.append(el("span", "", n === 0 ? "Waiting for drivers" : n === 1 ? "driver viewing" : "drivers viewing"));
+    text.append(head, el("span", "muted small", n === 0 ? "No driver has opened your request yet" : "They can see your trip"));
+    card.append(faces, text, el("span", "trip-live", "Live"));
+    card.setAttribute("role", "status");
+    return card;
+  }
   function renderTrip(trip) {
     var body = $("tripBody"); clear(body);
     var st = String(trip.status), copy = TRIP_COPY[st] || [String(st).replace(/_/g, " "), ""];
@@ -1612,6 +1636,7 @@
     var sub = etaText(trip) || copy[1];
     if (sub) body.append(el("p", "trip-sub", sub));
     if (st === "searching") body.append(el("div", "trip-pulse"));
+    if (st === "searching" && trip.viewers && Number.isFinite(Number(trip.viewers.count))) body.append(viewingCard(trip.viewers));
     if (trip.driver) {
       var d = trip.driver, card = el("div", "trip-driver"), av;
       if (d.profile_image) { av = el("img", "trip-avatar"); av.src = d.profile_image; av.alt = ""; av.onerror = function () { var f = el("span", "trip-avatar trip-avatar-i", initials(d.name)); av.replaceWith(f); }; }
