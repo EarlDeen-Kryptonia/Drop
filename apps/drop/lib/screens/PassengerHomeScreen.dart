@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../service/net/connectivity_service.dart';
+import 'package:drop/drop/widgets/drop_glass.dart';
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
@@ -1277,27 +1278,22 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
               if (home)
                 Padding(
                   padding: const EdgeInsets.only(top: 10),
-                  child: Material(
-                    color: DropTheme.card,
-                    borderRadius: BorderRadius.circular(14),
-                    elevation: 3,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: DropGlassSurface(
+                      radius: 28,
                       onTap: locating ? null : _openRouteScreen,
-                      child: Container(
-                        constraints: const BoxConstraints(maxWidth: 320),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Flexible(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text('Pickup point', style: TextStyle(fontSize: 12, color: DropTheme.muted)),
-                              Text(locating ? 'Finding your location…' : pickupAddress, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                            ]),
-                          ),
-                          const SizedBox(width: 10),
-                          const Icon(Icons.chevron_right),
-                        ]),
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Flexible(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('Pickup point', style: TextStyle(fontSize: 12, color: DropTheme.muted)),
+                            Text(locating ? 'Finding your location…' : pickupAddress, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                          ]),
+                        ),
+                        const SizedBox(width: 10),
+                        const Icon(Icons.chevron_right),
+                      ]),
                     ),
                   ),
                 ),
@@ -1309,17 +1305,10 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     );
   }
 
-  Widget _roundButton(IconData icon, VoidCallback onTap) => Material(
-        color: DropTheme.card,
-        shape: const CircleBorder(),
-        elevation: 3,
-        child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: Padding(padding: EdgeInsets.all(10), child: Icon(icon, color: DropTheme.text))),
-      );
+  Widget _roundButton(IconData icon, VoidCallback onTap) => DropGlassIconButton(icon: icon, onTap: onTap, iconColor: DropTheme.text);
 
-  Widget _searchBar() => Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(28),
-        elevation: 3,
+  Widget _searchBar() => DropGlassSurface(
+        radius: 28,
         child: TextField(
           controller: _search,
           textInputAction: TextInputAction.search,
@@ -1333,15 +1322,16 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
         ),
       );
 
-  Widget _sheet(Widget child) => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
-        decoration: BoxDecoration(
-          color: DropTheme.card,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-          boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 12)],
+  Widget _sheet(Widget child) => SafeArea(
+        top: false,
+        child: DropGlassSurface(
+          margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          radius: 34,
+          strong: true,
+          lifted: true,
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: child,
         ),
-        child: SafeArea(top: false, child: child),
       );
 
   Widget _bottom() {
@@ -1367,12 +1357,12 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
           maxChildSize: 0.88,
           snap: true,
           snapSizes: const [0.27, 0.5, 0.88],
-          builder: (context, scroll) => Container(
-            decoration: BoxDecoration(
-              color: DropTheme.card,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-              boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 12)],
-            ),
+          builder: (context, scroll) => Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            child: DropGlassSurface(
+            radius: 34,
+            strong: true,
+            lifted: true,
             child: ListView(
               controller: scroll,
               padding: EdgeInsets.fromLTRB(16, 0, 16, 18 + MediaQuery.of(context).padding.bottom),
@@ -1382,63 +1372,52 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
                   DropRideTypeStrip(types: homeTypes, selected: homeType, onTap: (t) => setState(() => homeType = (t['id'] as num).toInt())),
                   const SizedBox(height: 10),
                 ],
-                Material(
-                  color: DropTheme.cardAlt,
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: _openRouteScreen,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                      child: Row(children: [
-                        Icon(Icons.search),
-                        SizedBox(width: 14),
-                        Expanded(child: Text('Where to & for how much?', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600))),
-                      ]),
-                    ),
-                  ),
+                DropGlassSurface(
+                  radius: 24,
+                  shadow: false,
+                  blur: 12,
+                  onTap: _openRouteScreen,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                  child: const Row(children: [
+                    Icon(Icons.search),
+                    SizedBox(width: 14),
+                    Expanded(child: Text('Where to & for how much?', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600))),
+                  ]),
                 ),
                 if (_airportsOn) ...[
                   const SizedBox(height: 10),
-                  Material(
-                    color: DropTheme.cardAlt,
-                    borderRadius: BorderRadius.circular(14),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: _openAirport,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        child: Row(children: [
-                          Icon(Icons.flight, color: primaryColor),
-                          const SizedBox(width: 14),
-                          const Expanded(child: Text('Airport transfers', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-                          Icon(Icons.chevron_right, color: DropTheme.muted),
-                        ]),
-                      ),
-                    ),
+                  DropGlassSurface(
+                    radius: 24,
+                    shadow: false,
+                    blur: 12,
+                    onTap: _openAirport,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    child: Row(children: [
+                      Icon(Icons.flight, color: primaryColor),
+                      const SizedBox(width: 14),
+                      const Expanded(child: Text('Airport transfers', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                      Icon(Icons.chevron_right, color: DropTheme.muted),
+                    ]),
                   ),
                 ],
                 const SizedBox(height: 10),
-                Material(
-                  color: DropTheme.cardAlt,
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: _openCourier,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                      child: Row(children: [
-                        Icon(Icons.inventory_2_outlined, color: primaryColor),
-                        const SizedBox(width: 14),
-                        const Expanded(child: Text('Send a parcel', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-                        Icon(Icons.chevron_right, color: DropTheme.muted),
-                      ]),
-                    ),
-                  ),
+                DropGlassSurface(
+                  radius: 24,
+                  shadow: false,
+                  blur: 12,
+                  onTap: _openCourier,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  child: Row(children: [
+                    Icon(Icons.inventory_2_outlined, color: primaryColor),
+                    const SizedBox(width: 14),
+                    const Expanded(child: Text('Send a parcel', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                    Icon(Icons.chevron_right, color: DropTheme.muted),
+                  ]),
                 ),
                 const SizedBox(height: 6),
                 for (final r in recents) _recentTile(r, onTap: () => _goToRecent(r)),
               ],
+            ),
             ),
           ),
         ),

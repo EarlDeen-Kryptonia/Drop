@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'drop_glass.dart';
 import '../design/drop_design.dart';
 
 /// A green tick that pops in with a ring spreading out behind it. Used when cash is confirmed, on both phones.
@@ -126,17 +127,15 @@ class _DropCashCollectPanelState extends State<DropCashCollectPanel> {
         const SizedBox(height: 4),
         Text('${widget.amountText} received. Your passenger has been told.', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: DropColors.mutedText(context))),
         const SizedBox(height: 14),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(backgroundColor: DropColors.success, foregroundColor: Theme.of(context).colorScheme.onPrimary, minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-          onPressed: () { _timer?.cancel(); widget.onFinished(); },
-          child: const Text('Done', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-        ),
+        DropGlassButton(label: 'Done', tone: DropGlassTone.success, onPressed: () { _timer?.cancel(); widget.onFinished(); }),
       ]);
     }
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Container(
+      DropGlassSurface(
+        radius: 26,
+        shadow: false,
+        blur: 14,
         padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: DropColors.primary.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(14), border: Border.all(color: DropColors.primary, width: 1.2)),
         child: Row(children: [
           Icon(Icons.payments_outlined, color: DropColors.primary),
           const SizedBox(width: 12),
@@ -151,13 +150,7 @@ class _DropCashCollectPanelState extends State<DropCashCollectPanel> {
       ),
       if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, key: const Key('cash-error'), style: const TextStyle(color: Colors.red, fontSize: 13))),
       const SizedBox(height: 12),
-      ElevatedButton(
-        style: ElevatedButton.styleFrom(backgroundColor: DropColors.primary, foregroundColor: Theme.of(context).colorScheme.onPrimary, minimumSize: const Size.fromHeight(54), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-        onPressed: _busy ? null : _confirm,
-        child: _busy
-            ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Theme.of(context).colorScheme.onPrimary))
-            : Text(_error == null ? 'Cash collected' : 'Try again', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-      ),
+      DropGlassButton(label: _error == null ? 'Cash collected' : 'Try again', loading: _busy, onPressed: _busy ? null : _confirm, height: 54),
       TextButton(onPressed: _busy ? null : widget.onFinished, child: const Text('Confirm later')),
     ]);
   }
@@ -181,12 +174,14 @@ class DropCashPaidCard extends StatelessWidget {
               const SizedBox(height: 4),
               Text('$amountText confirmed by your driver. Thank you!', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: DropColors.mutedText(context))),
             ])
-          : Container(
+          : DropGlassSurface(
               key: const ValueKey('waiting'),
+              radius: 26,
+              shadow: false,
+              blur: 14,
               padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: Colors.amber.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.amber.shade700)),
               child: Row(children: [
-                Icon(Icons.payments_outlined, color: Colors.amber.shade800),
+                Icon(Icons.payments_outlined, color: DropColors.primary),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

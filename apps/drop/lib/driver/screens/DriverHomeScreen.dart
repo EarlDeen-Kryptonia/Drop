@@ -2,6 +2,7 @@ import 'dart:async';
 import '../../service/net/reconnect_retry.dart';
 import 'dart:math' as math;
 
+import 'package:drop/drop/widgets/drop_glass.dart';
 import 'package:drop/service/DriverApplicationApi.dart';
 import 'package:drop/service/net/connectivity_service.dart';
 import 'package:drop/service/net/net_policy.dart';
@@ -587,23 +588,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
           button: true,
           toggled: on,
           label: '$label ${on ? 'on' : 'off'}',
-          child: Material(
+          child: DropGlassSurface(
             key: k,
-            color: on ? primaryColor : Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            elevation: 2,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: tap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(on ? Icons.check_circle : Icons.circle_outlined, size: 16, color: on ? Colors.white : Colors.black54),
-                  const SizedBox(width: 6),
-                  Text(label, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: on ? Colors.white : Colors.black87)),
-                ]),
-              ),
-            ),
+            radius: 22,
+            tone: on ? DropGlassTone.accent : DropGlassTone.neutral,
+            blur: 16,
+            onTap: tap,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(on ? Icons.check_circle : Icons.circle_outlined, size: 16, color: on ? DropGlass.onAccent : DropColors.mutedText(context)),
+              const SizedBox(width: 6),
+              Text(label, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: on ? DropGlass.onAccent : DropColors.text(context))),
+            ]),
           ),
         );
     return Padding(
@@ -1072,12 +1068,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
         ),
       );
 
-  Widget _roundButton(IconData icon, VoidCallback onTap) => Material(
-        color: DropTheme.card,
-        shape: const CircleBorder(),
-        elevation: 3,
-        child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: Padding(padding: EdgeInsets.all(10), child: Icon(icon, color: DropTheme.text))),
-      );
+  Widget _roundButton(IconData icon, VoidCallback onTap) => DropGlassIconButton(icon: icon, onTap: onTap, iconColor: DropTheme.text);
 
   /// Menu, online switch and wallet balance floating over the map.
   Widget _topBar() {
@@ -1087,47 +1078,40 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
         _roundButton(Icons.menu, () => _scaffoldKey.currentState?.openDrawer()),
         const SizedBox(width: 10),
         Expanded(
-          child: Material(
-            color: DropTheme.card,
-            borderRadius: BorderRadius.circular(28),
-            elevation: 3,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 12, right: 0),
-              child: Row(children: [
-                Container(width: 10, height: 10, decoration: BoxDecoration(shape: BoxShape.circle, color: online ? Colors.green : Colors.grey)),
-                const SizedBox(width: 6),
-                // One line always: scale the word down instead of letting it wrap letter by letter on narrow phones.
-                Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(online ? 'Online' : 'Offline', maxLines: 1, softWrap: false, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))),
-                busy
-                    ? const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
-                    : Transform.scale(
-                        scale: 0.85,
-                        child: Switch(
+          child: DropGlassSurface(
+            radius: 28,
+            padding: const EdgeInsets.only(left: 14, right: 4),
+            child: Row(children: [
+              Container(width: 10, height: 10, decoration: BoxDecoration(shape: BoxShape.circle, color: online ? DropColors.success : DropColors.mutedText(context))),
+              const SizedBox(width: 6),
+              // One line always: scale the word down instead of letting it wrap letter by letter on narrow phones.
+              Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(online ? 'Online' : 'Offline', maxLines: 1, softWrap: false, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))),
+              busy
+                  ? const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
+                  : Transform.scale(
+                      scale: 0.85,
+                      child: Switch(
                         value: online,
-                        activeColor: primaryColor,
+                        // Glass switch: a frosted track with a white bead that turns the track orange when on.
+                        activeTrackColor: primaryColor,
+                        thumbColor: const WidgetStatePropertyAll(DropGlass.onAccent),
+                        inactiveTrackColor: DropColors.mutedText(context).withValues(alpha: 0.35),
+                        trackOutlineColor: WidgetStatePropertyAll(DropGlass.onAccent.withValues(alpha: 0.5)),
                         onChanged: active != null ? null : ((online || b == null) ? _toggle : (_) => _say(b['message']?.toString() ?? 'You cannot go online yet.')),
                       )),
-              ]),
-            ),
+            ]),
           ),
         ),
         const SizedBox(width: 10),
-        Material(
-          color: DropTheme.card,
-          borderRadius: BorderRadius.circular(20),
-          elevation: 3,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(20),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WalletScreen())).then((_) => _load()),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.account_balance_wallet_outlined, size: 16, color: primaryColor),
-                const SizedBox(width: 4),
-                Text(_naira(wallet['balance']), style: TextStyle(fontWeight: FontWeight.w800, color: DropMoney.toNum(wallet['balance']) < 0 ? Colors.red : null)),
-              ]),
-            ),
-          ),
+        DropGlassSurface(
+          radius: 28,
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WalletScreen())).then((_) => _load()),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.account_balance_wallet_outlined, size: 16, color: primaryColor),
+            const SizedBox(width: 4),
+            Text(_naira(wallet['balance']), style: TextStyle(fontWeight: FontWeight.w800, color: DropMoney.toNum(wallet['balance']) < 0 ? Colors.red : null)),
+          ]),
         ),
       ]),
       _prefsRow(),
@@ -1166,14 +1150,17 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     );
   }
 
-  Widget _lookingPill() => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        decoration: BoxDecoration(color: dropIsDark(context) ? DropColors.nightSurface : Colors.white, borderRadius: BorderRadius.circular(28), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 10)]),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-          const SizedBox(width: 12),
-          Text('Looking for requests\u2026', style: TextStyle(fontWeight: FontWeight.w700, color: DropColors.text(context))),
-        ]),
+  Widget _lookingPill() => Center(
+        child: DropGlassSurface(
+          radius: 28,
+          lifted: true,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(width: 12),
+            Text('Looking for requests\u2026', style: TextStyle(fontWeight: FontWeight.w700, color: DropColors.text(context))),
+          ]),
+        ),
       );
 
   Widget _blockCard(Map<String, dynamic> b) {
