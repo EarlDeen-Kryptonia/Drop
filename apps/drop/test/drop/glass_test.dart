@@ -76,6 +76,15 @@ void main() {
     expect(declined, 1);
   });
 
+  testWidgets('swipe card shows green and red edge guides, and hides them when swiping is off', (t) async {
+    Widget card(bool enabled) => _host(DropSwipeDecision(enabled: enabled, onAccept: () {}, onDecline: () {}, child: const DropSheet(child: SizedBox(height: 120, child: Text('Request')))));
+    await t.pumpWidget(card(true));
+    expect(find.byIcon(Icons.keyboard_double_arrow_down), findsOneWidget);
+    expect(find.byIcon(Icons.keyboard_double_arrow_up), findsOneWidget);
+    await t.pumpWidget(card(false));
+    expect(find.byIcon(Icons.keyboard_double_arrow_down), findsNothing);
+  });
+
   testWidgets('cash panel and paid card still work on glass, in dark mode too', (t) async {
     var done = 0;
     await t.pumpWidget(_host(

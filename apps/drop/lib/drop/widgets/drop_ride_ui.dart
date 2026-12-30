@@ -394,6 +394,45 @@ class _DropSwipeDecisionState extends State<DropSwipeDecision> with SingleTicker
       });
   }
 
+  /// Faded green along the bottom edge (swipe down to accept) and faded red along the top edge (swipe up to
+  /// decline). Always faintly visible so drivers can see the two directions; the edge being pulled toward glows.
+  Widget _edgeGuides(double p, bool accept) {
+    const green = Color.fromRGBO(31, 164, 99, 1);
+    const red = Color.fromRGBO(235, 70, 70, 1);
+    final dragging = p > 0;
+    final down = dragging && accept ? p : 0.0;
+    final up = dragging && !accept ? p : 0.0;
+    Widget strip(Color c, double strength, {required bool bottom}) => Positioned(
+          left: 12,
+          right: 12,
+          top: bottom ? null : 0,
+          bottom: bottom ? 12 : null,
+          height: 58,
+          child: ClipRRect(
+            borderRadius: bottom
+                ? const BorderRadius.vertical(bottom: Radius.circular(34))
+                : const BorderRadius.vertical(top: Radius.circular(34)),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: bottom ? Alignment.bottomCenter : Alignment.topCenter,
+                  end: bottom ? Alignment.topCenter : Alignment.bottomCenter,
+                  colors: [c.withValues(alpha: 0.30 + 0.45 * strength), c.withValues(alpha: 0)],
+                ),
+              ),
+              child: Align(
+                alignment: bottom ? const Alignment(0, 0.7) : const Alignment(0, -0.7),
+                child: Icon(bottom ? Icons.keyboard_double_arrow_down : Icons.keyboard_double_arrow_up, size: 18, color: c.withValues(alpha: 0.55 + 0.4 * strength)),
+              ),
+            ),
+          ),
+        );
+    return Stack(children: [
+      strip(red, up, bottom: false),
+      strip(green, down, bottom: true),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = (_dy.abs() / widget.threshold).clamp(0.0, 1.0);
@@ -408,6 +447,7 @@ class _DropSwipeDecisionState extends State<DropSwipeDecision> with SingleTicker
         child: Stack(
           children: [
             widget.child,
+            if (widget.enabled) Positioned.fill(child: IgnorePointer(child: _edgeGuides(p, accept))),
             if (p > 0)
               Positioned.fill(
                 child: IgnorePointer(
