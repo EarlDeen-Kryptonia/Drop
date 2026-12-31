@@ -324,6 +324,21 @@ body { min-height:100dvh; background:#f4f5f6; }
 .trip-sub { margin:-.4rem 0 .9rem; color:var(--ink-mute); font-weight:600; }
 .trip-pulse { height:.35rem; border-radius:999px; background:linear-gradient(90deg,var(--line) 0 30%,var(--drop-red) 50%,var(--line) 70% 100%); background-size:300% 100%; animation:trip-slide 1.4s linear infinite; margin:0 0 1rem; }
 @keyframes trip-slide { from { background-position:100% 0; } to { background-position:-100% 0; } }
+.trip-viewing { display:flex; align-items:center; gap:.75rem; padding:.6rem .85rem .6rem .6rem; margin:0 0 1rem; border:1px solid var(--line); border-radius:999px; background:var(--warm); }
+.trip-faces { display:flex; align-items:center; }
+.trip-face { position:relative; width:2.25rem; height:2.25rem; border-radius:50%; border:2px solid var(--paper); overflow:hidden; display:inline-flex; align-items:center; justify-content:center; background:#F1D2B8; margin-left:-.7rem; font-size:.75rem; font-weight:700; color:var(--ink); }
+.trip-face:first-child { margin-left:0; }
+.trip-face::before { content:""; position:absolute; left:50%; top:22%; width:34%; height:34%; margin-left:-17%; border-radius:50%; background:#8A5A3C; }
+.trip-face::after { content:""; position:absolute; left:50%; bottom:-22%; width:78%; height:52%; margin-left:-39%; border-radius:50% 50% 0 0; background:#8A5A3C; }
+.trip-face-1 { background:#D9E4EE; } .trip-face-1::before, .trip-face-1::after { background:#4F6A86; }
+.trip-face-2 { background:#E6DAF0; } .trip-face-2::before, .trip-face-2::after { background:#6E5489; }
+.trip-face img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:1; }
+.trip-face-more { background:var(--paper); } .trip-face-more::before, .trip-face-more::after { display:none; }
+.trip-viewing-text { flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.2; }
+.trip-viewing-head { display:flex; align-items:baseline; gap:.4rem; font-weight:700; color:var(--ink); }
+.trip-viewing-n { font-size:1.4rem; font-variant-numeric:tabular-nums; }
+.trip-live { display:inline-flex; align-items:center; gap:.35rem; font-size:.75rem; font-weight:700; color:var(--ink); }
+.trip-live::before { content:""; width:.5rem; height:.5rem; border-radius:50%; background:var(--ok); }
 @media (prefers-reduced-motion: reduce) { .trip-pulse { animation:none; background:var(--line); } }
 .trip-driver { display:flex; align-items:center; gap:.75rem; padding:.75rem; border:1px solid var(--line); border-radius:14px; margin-bottom:.9rem; }
 .trip-avatar { width:3rem; height:3rem; border-radius:50%; object-fit:cover; flex:none; background:var(--warm); }

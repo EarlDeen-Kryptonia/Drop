@@ -1,3 +1,4 @@
+import { viewersOf } from "../lib/request-views";
 import { photoUrl } from "../serializers/user";
 import { cashExtrasSql, cashView } from "../lib/cash-handover";
 import { chatUnread } from "../lib/chat";
@@ -331,7 +332,8 @@ rideRoutes.get("/ride/current", ...mw, async (c) => {
   const pickup = data ? await riderPickupView(c.get("db"), c.env.SETTINGS_ENCRYPTION_KEY, data.id, String(data.status)) : null;
   const unread = data ? await chatUnread(c.get("db"), data.id, data.driver ? Number(data.driver.id) : null, c.get("user").id) : 0;
   const courier = data ? await senderCourierView(c.get("db"), c.env.SETTINGS_ENCRYPTION_KEY, data.id, String(data.status)) : null;
-  return c.json({ status: true, data: data ? { ...data, pickup_code: pickup, courier, chat_unread: unread } : null });
+  const viewers = data && data.status === "searching" ? await viewersOf(c.get("db"), Number(data.id)) : null;
+  return c.json({ status: true, data: data ? { ...data, pickup_code: pickup, courier, chat_unread: unread, viewers } : null });
 });
 
 /** Cancel the open request. After a driver has accepted, a late cancellation can cost the ride type's cancellation fee. */

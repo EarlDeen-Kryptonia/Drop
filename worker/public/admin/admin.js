@@ -381,12 +381,17 @@
       var on = h("select", null, h("option", { value: "1", text: "On: passengers see nearby cars" }), h("option", { value: "0", text: "Off: no cars on the map" }));
       on.value = d.enabled ? "1" : "0";
       var max = h("input", { type: "number", min: "0", max: "50", step: "1", value: String(d.max) });
+      var viewing = h("select", null, h("option", { value: "1", text: "On: passengers see how many drivers are viewing" }), h("option", { value: "0", text: "Off: hide it" }));
+      viewing.value = d.viewing_enabled === false ? "0" : "1";
       var out = h("p", { class: "msg", "aria-live": "polite" });
       var card = h("div", { class: "card" },
         h("h3", { text: "Cars on the passenger map" }),
         h("p", { class: "muted", text: "Only drivers who are online, approved, free and have shared their position in the last 2 minutes are shown, within the nearby driver radius. Passengers never see names or exact positions." }),
         field("Show nearby cars", on),
         field("Most cars shown at once (0 to 50)", max),
+        h("h3", { text: "Drivers viewing the request" }),
+        h("p", { class: "muted", text: "While a passenger waits for a driver, show how many drivers have the request on their screen right now, with up to three of their profile photos. No names or positions." }),
+        field("Show drivers viewing", viewing),
         out);
       if (can("ride_order edit")) {
         var save = h("button", { text: "Save", class: "small" });
@@ -394,7 +399,7 @@
           var n = Number(max.value);
           if (!Number.isInteger(n) || n < 0 || n > 50) { msg(out, "Enter a whole number from 0 to 50."); return; }
           save.disabled = true;
-          api("PUT", "/admin/nearby-drivers-settings", { enabled: on.value === "1", max: n }).then(function (x) {
+          api("PUT", "/admin/nearby-drivers-settings", { enabled: on.value === "1", max: n, viewing_enabled: viewing.value === "1" }).then(function (x) {
             save.disabled = false;
             if (x.ok) { toast("Saved"); pageNearbyCars(root); } else msg(out, errText(x));
           });

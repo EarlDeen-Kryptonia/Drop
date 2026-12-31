@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../service/net/connectivity_service.dart';
+import 'package:drop/drop/widgets/drop_viewing_card.dart';
 import 'package:drop/drop/widgets/drop_glass.dart';
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
@@ -1625,6 +1626,9 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
         Text(_money(r['fare'], r['currency']), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
       ]),
       if (sub.isNotEmpty) Padding(padding: EdgeInsets.only(top: 4), child: Text(sub, style: TextStyle(color: DropTheme.muted))),
+      if (status == 'searching') ...[
+        if (DropViewingCard.fromRide(r['viewers']) case final card?) Padding(padding: const EdgeInsets.only(top: 12), child: card),
+      ],
       if (r['airport'] is Map) Padding(padding: const EdgeInsets.only(top: 10), child: DropAirportBanner(airport: _m(r['airport']))),
       DropStopTimeline(pickup: (_m(r['pickup'])['address'] ?? '').toString(), dropoff: (_m(r['dropoff'])['address'] ?? '').toString(), stops: tripStops, activeStop: activeTimelineStop),
       if (r['eta'] is Map) ...[
