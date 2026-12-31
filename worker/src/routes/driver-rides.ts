@@ -1,3 +1,4 @@
+import { cleanNote, logCancellation, reasonByCode, reasonsFor } from "../lib/cancel-reasons";
 import { recordViews } from "../lib/request-views";
 import { etaSettings, rideEta } from "../lib/eta";
 import { driverReceipt } from "../lib/receipt";
@@ -431,9 +432,16 @@ driverRideRoutes.get("/driver/cash-pending", ...mw, async (c) => {
 });
 
 /** Driver backs out before the trip starts: the request goes back to other drivers (not this one). No fee for the passenger. */
+driverRideRoutes.get("/driver/cancel-reasons", ...mw, async (c) =>
+  c.json({ status: true, reasons: (await reasonsFor(c.get("db"), "driver", "accepted")).map((r) => ({ code: r.code, label: r.label })) }));
+
 driverRideRoutes.post("/driver/rides/:id/cancel", ...mw, async (c) => {
   const db = c.get("db");
   const me = c.get("user").id;
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const picked = await reasonByCode(db, "driver", "accepted", body?.reason_code);
+  const note = cleanNote(body?.note);
+  const logIt = () => logCancellation(db, { rideId: idOf(c), actor: "driver", userId: me, picked, note, stage: "accepted" });
   // A ride that came from a bid carries a negotiated fare for one specific passenger, so it must never go back to the open pool: it is cancelled.
   const fromBid = (await db.query("select bid_id from app.ride_requests where id = $1 and driver_id = $2 and status in ('accepted', 'arrived')", [idOf(c), me])).rows[0]?.bid_id != null;
   if (fromBid) {
@@ -448,6 +456,7 @@ driverRideRoutes.post("/driver/rides/:id/cancel", ...mw, async (c) => {
       await db.query("commit");
       pushLater(c, pushRideEvent(db, c.env, Number(r.rows[0].rider_id), "driver_cancelled", idOf(c)));
     } catch (e) { await db.query("rollback").catch(() => {}); throw e; }
+    await logIt();
     return c.json({ status: true });
   }
   await db.query("begin");
@@ -465,6 +474,7 @@ driverRideRoutes.post("/driver/rides/:id/cancel", ...mw, async (c) => {
     await db.query("commit");
     pushLater(c, pushRideEvent(db, c.env, Number(r.rows[0].rider_id), "driver_cancelled", idOf(c)));
   } catch (e) { await db.query("rollback").catch(() => {}); throw e; }
+  await logIt();
   return c.json({ status: true });
 });
 

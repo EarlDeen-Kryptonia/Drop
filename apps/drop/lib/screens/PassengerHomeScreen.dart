@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../service/net/connectivity_service.dart';
+import 'package:drop/drop/widgets/drop_cancel_sheet.dart';
 import 'package:drop/drop/widgets/drop_viewing_card.dart';
 import 'package:drop/drop/widgets/drop_glass.dart';
 import 'package:flutter/material.dart';
@@ -1013,28 +1014,49 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     final r = ride;
     if (r == null) return;
     final status = r['status'];
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Cancel this ride?'),
-        content: Text(status == 'searching'
-            ? 'We will stop looking for a driver.'
-            : 'A driver is already on the way. A cancellation fee may apply if you cancel now.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep ride')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Cancel ride')),
-        ],
-      ),
+    // The exact fee and the reasons come from the server; if that call fails we still let them cancel.
+    Map<String, dynamic> info = const {};
+    try {
+      final res = await RideApi.cancelInfo();
+      info = (res['data'] is Map ? Map<String, dynamic>.from(res['data'] as Map) : res);
+    } catch (_) {}
+    if (!mounted) return;
+    final fee = _d(info['fee']);
+    final left = (info['free_seconds_left'] is num) ? (info['free_seconds_left'] as num).toInt() : 0;
+    String? feeNote;
+    if (fee > 0) {
+      final amt = _money(fee, info['currency'] ?? r['currency']);
+      if (info['fee_applies_now'] == true) {
+        feeNote = 'A cancellation fee of $amt applies if you cancel now.';
+      } else if (left > 0) {
+        feeNote = 'Free to cancel for another ${left ~/ 60}:${(left % 60).toString().padLeft(2, '0')}. After that a fee of $amt applies.';
+      }
+    }
+    final choice = await showDropCancelSheet(
+      context,
+      title: 'Cancel this ride?',
+      message: status == 'searching' ? 'We will stop looking for a driver. It is free.' : 'Your driver is on the way.',
+      reasons: DropCancelReason.parse(info['reasons']),
+      keepLabel: 'Keep ride',
+      confirmLabel: 'Cancel ride',
+      feeNote: feeNote,
     );
+    final ok = choice != null;
     if (ok != true || busy) return;
     setState(() => busy = true);
     try {
-      final res = await RideApi.cancel();
-      final fee = _d(res['cancellation_fee']);
+      final res = await RideApi.cancel(null, choice.code, choice.note);
+      final charged = _d(res['cancellation_fee']);
+      final review = res['fee_under_review'] == true;
       _poll?.cancel();
       ride = null;
       phase = _Phase.plan;
-      _say(fee > 0 ? 'Ride cancelled. A cancellation fee of ${_money(fee, ride?['currency'])} was charged to your wallet.' : 'Ride cancelled.');
+      final cur = r['currency'];
+      if (review) {
+        _say('Ride cancelled. We are reviewing whether a cancellation fee applies and will not charge you until then.');
+      } else {
+        _say(charged > 0 ? 'Ride cancelled. A cancellation fee of ${_money(charged, cur)} was charged to your wallet.' : 'Ride cancelled.');
+      }
     } on ApiFailure catch (e) {
       _say(e.message);
       _tick();

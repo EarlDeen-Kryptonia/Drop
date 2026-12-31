@@ -1,3 +1,4 @@
+import { cleanNote, holdsFee, logCancellation, reasonByCode, reasonsFor, reasonText } from "../lib/cancel-reasons";
 import { viewersOf } from "../lib/request-views";
 import { photoUrl } from "../serializers/user";
 import { cashExtrasSql, cashView } from "../lib/cash-handover";
@@ -24,7 +25,7 @@ import { loadFlightConfig, validateFlight } from "../lib/airport-flight";
 import { computeFare } from "../lib/fare";
 import { scheduledRules, pickScheduledRule, applyScheduledFee } from "../lib/scheduled-pricing";
 import { getSetting } from "../lib/driver-application";
-import { chargeCancellationFee } from "../lib/ride-settlement";
+import { cancellationFeeDue, chargeCancellationFee } from "../lib/ride-settlement";
 import { pushLater, pushNearbyDrivers, pushRideEvent } from "../lib/push";
 import { notify } from "../lib/push-delivery";
 import { notifyEmail } from "../lib/email-delivery";
@@ -336,17 +337,38 @@ rideRoutes.get("/ride/current", ...mw, async (c) => {
   return c.json({ status: true, data: data ? { ...data, pickup_code: pickup, courier, chat_unread: unread, viewers } : null });
 });
 
+/** What cancelling would cost right now, and the reasons to pick from. Read-only; the app shows this before the passenger confirms. */
+rideRoutes.get("/ride/cancel-info", ...mw, async (c) => {
+  const db = c.get("db");
+  const before = (await db.query("select * from app.ride_requests where rider_id = $1 and status in ('searching', 'accepted', 'arrived') order by id desc limit 1", [c.get("user").id])).rows[0];
+  if (!before) return c.json({ status: false, code: "nothing_to_cancel", message: "There is no ride you can cancel right now." }, 409);
+  const stage = before.status === "searching" ? "searching" : "accepted";
+  const grace = await getSetting(db, "ride_cancel_grace_seconds", 120);
+  const svc = before.driver_id ? (await db.query("select cancellation_fee from app.services where id = $1", [before.service_id])).rows[0] : null;
+  const fee = Number(svc?.cancellation_fee ?? 0);
+  const appliesNow = (await cancellationFeeDue(db, { ...before, status_before: before.status }, grace)) > 0;
+  const waited = before.accepted_at ? (Date.now() - new Date(before.accepted_at as string).getTime()) / 1000 : 0;
+  const freeLeft = fee > 0 && !appliesNow && before.status === "accepted" ? Math.max(0, Math.ceil(grace - waited)) : null;
+  // The reasons only: which of them hold the fee for review is not shown, so a reason cannot be picked to dodge the fee.
+  const reasons = (await reasonsFor(db, "rider", stage)).map((r) => ({ code: r.code, label: r.label }));
+  return c.json({ status: true, stage, fee, fee_applies_now: appliesNow, free_seconds_left: freeLeft, currency: before.currency, reasons });
+});
+
 /** Cancel the open request. After a driver has accepted, a late cancellation can cost the ride type's cancellation fee. */
 rideRoutes.post("/ride/cancel", ...mw, async (c) => {
   const db = c.get("db");
   const body = await readBody(c);
-  const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) || null : null;
+  const typed = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) || null : null;
+  const note = cleanNote(body.note);
   const before = (await db.query("select * from app.ride_requests where rider_id = $1 and status in ('searching', 'accepted', 'arrived') order by id desc limit 1", [c.get("user").id])).rows[0];
   if (!before) {
     const trip = (await db.query("select 1 from app.ride_requests where rider_id = $1 and status = 'in_progress'", [c.get("user").id])).rowCount;
     if (trip) return c.json({ status: false, code: "trip_in_progress", message: "Your trip has started. Ask the driver to end it." }, 409);
     return c.json({ status: false, code: "nothing_to_cancel", message: "There is no ride you can cancel right now." }, 409);
   }
+  const stage = before.status === "searching" ? "searching" : "accepted";
+  const picked = await reasonByCode(db, "rider", stage, body.reason_code);
+  const reason = reasonText(picked, note, typed);
   const r = await db.query(
     `update app.ride_requests set status = 'cancelled', cancelled_by = 'rider', cancel_reason = $3, cancelled_at = now()
       where id = $1 and rider_id = $2 and status = $4 returning id, driver_id`,
@@ -354,15 +376,26 @@ rideRoutes.post("/ride/cancel", ...mw, async (c) => {
   );
   if (!r.rowCount) return c.json({ status: false, code: "nothing_to_cancel", message: "That ride just changed. Please check again." }, 409);
   let fee = 0;
+  let held = false;
+  let due = 0;
   await db.query("begin");
   try { await voidExtrasForRide(db, Number(r.rows[0].id)); await db.query("commit"); } catch (e) { await db.query("rollback").catch(() => {}); throw e; }
   if (r.rows[0].driver_id) {
-    fee = await chargeCancellationFee(db, { ...before, status_before: before.status }, await getSetting(db, "ride_cancel_grace_seconds", 120));
+    const grace = await getSetting(db, "ride_cancel_grace_seconds", 120);
+    const ride = { ...before, status_before: before.status };
+    due = await cancellationFeeDue(db, ride, grace);
+    // A reason that points at the driver (or at safety) holds the fee: an admin decides whether to charge it or waive it.
+    if (due > 0 && holdsFee(picked)) held = true;
+    else fee = await chargeCancellationFee(db, ride, grace);
     // The driver who had accepted is free to take other requests again.
     await db.query("update app.users set is_available = true where id = $1 and is_online", [r.rows[0].driver_id]);
     pushLater(c, pushRideEvent(db, c.env, Number(r.rows[0].driver_id), "rider_cancelled", Number(r.rows[0].id)));
   }
-  return c.json({ status: true, id: Number(r.rows[0].id), cancellation_fee: fee });
+  await logCancellation(db, {
+    rideId: Number(r.rows[0].id), actor: "rider", userId: c.get("user").id, picked, note, stage,
+    feeDue: due, feeCharged: fee, feeUnpaid: held ? 0 : Math.max(0, due - fee), hold: held,
+  });
+  return c.json({ status: true, id: Number(r.rows[0].id), cancellation_fee: fee, fee_under_review: held });
 });
 
 /** The passenger's finished and cancelled rides, newest first. */

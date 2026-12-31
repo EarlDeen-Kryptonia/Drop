@@ -58,17 +58,27 @@ export async function completeRide(db: Client, rideId: number, driverId: number)
 }
 
 /**
+ * What a passenger would owe for cancelling this ride right now, before looking at their wallet: the ride type's fee once a driver has
+ * accepted and either the driver has arrived or the grace period has passed; otherwise 0. Pure rules, no money moves.
+ */
+export async function cancellationFeeDue(db: Client, ride: Row, graceSeconds: number): Promise<number> {
+  const svc = (await db.query("select cancellation_fee from app.services where id = $1", [ride.service_id])).rows[0];
+  const fee = Number(svc?.cancellation_fee ?? 0);
+  if (!(fee > 0) || !ride.driver_id) return 0;
+  const waited = ride.accepted_at ? (Date.now() - new Date(ride.accepted_at as string).getTime()) / 1000 : 0;
+  if (ride.status_before !== "arrived" && waited <= graceSeconds) return 0;
+  return fee;
+}
+
+/**
  * Cancellation by the passenger after a driver accepted. A fee applies once the driver has arrived,
  * or the grace period after acceptance has passed. The fee comes from the rider's wallet (as much as it covers)
  * and the driver gets it minus DROP's commission. Returns the amount actually charged.
  */
 export async function chargeCancellationFee(db: Client, ride: Row, graceSeconds: number): Promise<number> {
+  const fee = await cancellationFeeDue(db, ride, graceSeconds);
+  if (!(fee > 0)) return 0;
   const svc = (await db.query("select cancellation_fee, commission_type, admin_commission from app.services where id = $1", [ride.service_id])).rows[0];
-  const fee = Number(svc?.cancellation_fee ?? 0);
-  if (!(fee > 0) || !ride.driver_id) return 0;
-  const waited = ride.accepted_at ? (Date.now() - new Date(ride.accepted_at as string).getTime()) / 1000 : 0;
-  if (ride.status_before !== "arrived" && waited <= graceSeconds) return 0;
-
   if ((await userCurrency(db, Number(ride.rider_id))) !== String(ride.currency ?? "NGN").trim()) return 0; // wallet is in another currency
   const bal = Number((await db.query("select balance from app.wallets where user_id = $1 and kind = 'rider'", [ride.rider_id])).rows[0]?.balance ?? 0);
   const charge = Math.min(fee, bal);

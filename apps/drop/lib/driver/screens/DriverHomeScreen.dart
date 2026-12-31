@@ -2,6 +2,7 @@ import 'dart:async';
 import '../../service/net/reconnect_retry.dart';
 import 'dart:math' as math;
 
+import 'package:drop/drop/widgets/drop_cancel_sheet.dart';
 import 'package:drop/drop/widgets/drop_glass.dart';
 import 'package:drop/service/DriverApplicationApi.dart';
 import 'package:drop/service/net/connectivity_service.dart';
@@ -666,8 +667,22 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
 
   Future<void> _cancelTrip(Map<String, dynamic> a) async {
     final id = (a['id'] as num).toInt();
-    if (!await _confirm('Cancel this trip?', 'The request goes back to other drivers. Cancelling too often can affect your account.', 'Cancel trip', danger: true)) return;
-    await _rideAction(() => RideApi.driverCancel(id), thenSay: 'Trip cancelled.');
+    var reasons = const <DropCancelReason>[];
+    try {
+      final res = await RideApi.driverCancelReasons();
+      reasons = DropCancelReason.parse(res['reasons'] ?? (res['data'] is Map ? (res['data'] as Map)['reasons'] : res['data']));
+    } catch (_) {}
+    if (!mounted) return;
+    final choice = await showDropCancelSheet(
+      context,
+      title: 'Cancel this trip?',
+      message: 'The request goes back to other drivers. Cancelling too often can affect your account.',
+      reasons: reasons,
+      keepLabel: 'Keep trip',
+      confirmLabel: 'Cancel trip',
+    );
+    if (choice == null) return;
+    await _rideAction(() => RideApi.driverCancel(id, reasonCode: choice.code, note: choice.note), thenSay: 'Trip cancelled.');
   }
 
   Future<void> _startNavigation(double lat, double lng, String label) async {
