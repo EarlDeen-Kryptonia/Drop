@@ -566,3 +566,12 @@ html.is-standalone .app-topbar { padding-top:env(safe-area-inset-top); }
 .cash-x { flex:none; min-width:44px; min-height:44px; border:0; background:transparent; color:inherit; font-size:1.6rem; cursor:pointer; border-radius:999px; }
 .cash-x:focus-visible { outline:3px solid currentColor; outline-offset:2px; }
 @media (prefers-reduced-motion: reduce) { .cash-tick, .cash-ring { animation:none; } .cash-ring { display:none; } }
+
+.cancel-picker { margin-top:.5rem; }
+.cancel-fee { margin:.5rem 0; padding:.65rem .8rem; border-radius:12px; background:rgba(214,69,65,.12); font-weight:600; }
+.cancel-reasons { border:0; padding:0; margin:.75rem 0 0; }
+.cancel-reasons legend { font-weight:700; padding:0; margin-bottom:.25rem; }
+.cancel-reason { display:flex; align-items:center; gap:.5rem; padding:.45rem 0; cursor:pointer; }
+.cancel-reasons textarea { width:100%; margin-top:.4rem; }
+.release-box:empty { display:none; }
+.release-box { margin-top:.75rem; }

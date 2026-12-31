@@ -103,6 +103,7 @@
     { id: "maps", label: "Maps", group: "Operations", perm: "map_settings list", render: pageMaps },
     { id: "order-ride", label: "Order Ride", group: "Operations", perm: "ride_order list", render: pageOrderRide },
     { id: "route-stops", label: "Route stops", group: "Operations", perm: "ride_order list", render: pageRouteStops },
+    { id: "cancellations", label: "Cancellations", group: "Operations", perm: "ride_order list", render: pageCancellations },
     { id: "nearby-cars", label: "Nearby cars on map", group: "Operations", perm: "ride_order list", render: pageNearbyCars },
     { id: "brand", label: "Brand & web app", group: "System", perm: "brand list", render: pageBrand },
     { id: "push", label: "Push notifications", group: "System", perm: "push_settings list", render: pagePush },
@@ -369,6 +370,101 @@
     });
   }
 
+
+  // ---------- Cancellation reasons, fee review and the last 30 days ----------
+  function pageCancellations(root) {
+    loading(root);
+    api("GET", "/admin/cancellations").then(function (r) {
+      var d = r.body && r.body.data;
+      root.textContent = "";
+      root.appendChild(head("Cancellations", "The reasons passengers and drivers can pick, what people picked, and passenger fees held for your decision."));
+      if (!r.ok || !d) { root.appendChild(h("p", { class: "msg err", text: errText(r) })); return; }
+      if (d.not_ready) root.appendChild(h("p", { class: "msg", text: "Cancellation reasons are not switched on yet. They appear here once the update has been applied." }));
+      var editable = can("ride_order edit");
+      var out = h("p", { class: "msg", "aria-live": "polite" });
+      function money(n) { return "\u20A6" + Number(n || 0).toLocaleString("en-NG", { maximumFractionDigits: 2 }); }
+
+      // 1. Fees waiting for a decision.
+      var rev = h("div", { class: "card" }, h("h3", { text: "Fees waiting for your decision (" + d.reviews.length + ")" }),
+        h("p", { class: "muted", text: "These passengers cancelled after a driver accepted, and picked a reason that points at the driver or at safety. Nothing was charged. Waive it, or charge the ride type's fee." }));
+      if (!d.reviews.length) rev.appendChild(h("p", { class: "muted", text: "Nothing waiting." }));
+      d.reviews.forEach(function (x) {
+        var who = [x.rider_first_name, x.rider_last_name].filter(Boolean).join(" ") || "Passenger";
+        var drv = [x.driver_first_name, x.driver_last_name].filter(Boolean).join(" ") || "Driver";
+        var row = h("div", { class: "row" },
+          h("div", null, h("strong", { text: "Ride #" + x.ride_id + ": " + (x.reason_label || "No reason") + (x.fault === "safety" ? " (safety)" : "") }),
+            h("div", { class: "muted", text: who + " cancelled on " + drv + ". Fee " + money(x.fee_due) + (x.note ? ". Note: " + x.note : "") })));
+        if (editable) {
+          [["waive", "Waive"], ["charge", "Charge " + money(x.fee_due)]].forEach(function (a) {
+            var b = h("button", { text: a[1], class: "small" });
+            b.addEventListener("click", function () {
+              b.disabled = true;
+              api("POST", "/admin/cancellations/" + x.id + "/fee", { action: a[0] }).then(function (y) {
+                if (y.ok) { toast(y.body && y.body.message || "Done"); pageCancellations(root); } else { b.disabled = false; msg(out, errText(y)); }
+              });
+            });
+            row.appendChild(b);
+          });
+        }
+        rev.appendChild(row);
+      });
+      root.appendChild(rev);
+
+      // 2. What people picked.
+      var st = h("div", { class: "card" }, h("h3", { text: "Picked in the last 30 days" }),
+        h("p", { class: "muted", text: d.unpaid.count ? d.unpaid.count + " cancellation fee(s) could not be collected (empty wallet, cash or another currency): " + money(d.unpaid.total) + " in total." : "No uncollected cancellation fees." }));
+      if (!d.stats.length) st.appendChild(h("p", { class: "muted", text: "No cancellations yet." }));
+      d.stats.forEach(function (x) { st.appendChild(h("div", { class: "row" }, h("span", { text: (x.actor === "driver" ? "Driver: " : "Passenger: ") + x.label }), h("strong", { text: String(x.n) }))); });
+      root.appendChild(st);
+
+      // 3. The reasons themselves.
+      var faultText = { none: "Neutral", rider: "Passenger's side", driver: "Driver's side (holds the fee)", safety: "Safety (holds the fee)" };
+      ["rider", "driver"].forEach(function (aud) {
+        var card = h("div", { class: "card" }, h("h3", { text: aud === "rider" ? "Passenger reasons" : "Driver reasons" }));
+        d.reasons.filter(function (x) { return x.audience === aud; }).forEach(function (x) {
+          var label = h("input", { type: "text", value: x.label, maxlength: "80", "aria-label": "Reason text" });
+          var active = h("select", { "aria-label": "Shown or hidden" }, h("option", { value: "1", text: "Shown" }), h("option", { value: "0", text: "Hidden" }));
+          active.value = x.active ? "1" : "0";
+          var fault = h("select", { "aria-label": "Whose side" });
+          Object.keys(faultText).forEach(function (k) { fault.appendChild(h("option", { value: k, text: faultText[k] })); });
+          fault.value = x.fault;
+          var row = h("div", { class: "row" }, h("span", { class: "muted", text: x.stage === "any" ? "Any time" : x.stage === "searching" ? "Before accepted" : "After accepted" }), label);
+          if (aud === "rider") row.appendChild(fault);
+          row.appendChild(active);
+          if (editable) {
+            var save = h("button", { text: "Save", class: "small" });
+            save.addEventListener("click", function () {
+              if (label.value.trim().length < 2) { msg(out, "Write the reason in at least 2 characters."); return; }
+              save.disabled = true;
+              var body = { label: label.value.trim(), active: active.value === "1" };
+              if (aud === "rider") body.fault = fault.value;
+              api("PUT", "/admin/cancel-reasons/" + x.id, body).then(function (y) { save.disabled = false; if (y.ok) toast("Saved"); else msg(out, errText(y)); });
+            });
+            row.appendChild(save);
+          }
+          card.appendChild(row);
+        });
+        if (editable) {
+          var nl = h("input", { type: "text", maxlength: "80", placeholder: "Add a reason", "aria-label": "New reason" });
+          var ns = h("select", { "aria-label": "When" }, h("option", { value: "any", text: "Any time" }), h("option", { value: "searching", text: "Before accepted" }), h("option", { value: "accepted", text: "After accepted" }));
+          if (aud === "driver") ns.value = "accepted";
+          var add = h("button", { text: "Add", class: "small" });
+          add.addEventListener("click", function () {
+            if (nl.value.trim().length < 2) { msg(out, "Write the reason in at least 2 characters."); return; }
+            add.disabled = true;
+            api("POST", "/admin/cancel-reasons", { audience: aud, stage: ns.value, label: nl.value.trim(), fault: "none" }).then(function (y) {
+              add.disabled = false;
+              if (y.ok) { toast("Added"); pageCancellations(root); } else msg(out, errText(y));
+            });
+          });
+          card.appendChild(h("div", { class: "row" }, nl, ns, add));
+        }
+        root.appendChild(card);
+      });
+      root.appendChild(out);
+      if (!editable) root.appendChild(h("p", { class: "muted", text: "You have view-only access here." }));
+    });
+  }
 
   // ---------- Nearby cars on the passenger map ----------
   function pageNearbyCars(root) {

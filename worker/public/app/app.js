@@ -1674,25 +1674,62 @@
       cancel.addEventListener("click", confirmCancel); body.append(cancel);
     }
   }
+  // Reason picker shared by the passenger and driver cancel flows. Radio buttons, an optional note for "Other",
+  // and an optional fee line. onConfirm gets {code, note}; the confirm button stays off until a reason is picked.
+  function cancelPicker(opts) {
+    var box = el("div", "cancel-picker");
+    if (opts.feeNote) { var fn = el("p", "cancel-fee", opts.feeNote); fn.setAttribute("role", "note"); box.appendChild(fn); }
+    var picked = null, note = null;
+    var go = el("button", "primary", opts.confirmLabel); go.type = "button";
+    var reasons = opts.reasons || [];
+    go.disabled = reasons.length > 0;
+    if (reasons.length) {
+      var fs = el("fieldset", "cancel-reasons"); var lg = el("legend", "", "Why are you cancelling?"); fs.appendChild(lg);
+      reasons.forEach(function (r) {
+        var lab = el("label", "cancel-reason"); var inp = document.createElement("input"); inp.type = "radio"; inp.name = "cancelReason"; inp.value = r.code;
+        inp.addEventListener("change", function () {
+          picked = r.code; go.disabled = false;
+          if (r.code === "other" && !note) { note = document.createElement("textarea"); note.maxLength = 200; note.rows = 2; note.placeholder = "Add a short note (optional)"; note.setAttribute("aria-label", "Note"); fs.appendChild(note); }
+          else if (r.code !== "other" && note) { note.remove(); note = null; }
+        });
+        lab.append(inp, document.createTextNode(" " + r.label)); fs.appendChild(lab);
+      });
+      box.appendChild(fs);
+    }
+    var row = el("div", "sheet-actions");
+    var keep = el("button", "ghost", opts.keepLabel); keep.type = "button"; keep.addEventListener("click", opts.onKeep);
+    go.addEventListener("click", function () { go.disabled = true; opts.onConfirm({ code: picked, note: note ? note.value.trim() : "" }, go); });
+    row.append(keep, go); box.appendChild(row);
+    return box;
+  }
+  function feeLine(info, currency) {
+    var fee = Number(info && info.fee || 0); if (!(fee > 0)) return "";
+    var amt = money(fee, (info && info.currency) || currency);
+    if (info.fee_applies_now) return "A cancellation fee of " + amt + " applies if you cancel now.";
+    var left = Number(info.free_seconds_left || 0);
+    if (left > 0) return "Free to cancel for another " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + ". After that a fee of " + amt + " applies.";
+    return "";
+  }
   function confirmCancel() {
     var trip = activeTrip; if (!trip) return;
-    openTripSheet(function (h) {
-      h.append(sheetTitle("Cancel this ride?"));
-      h.append(el("p", "muted", trip.status === "searching" ? "We will stop looking for a driver. There is no charge." : "Your driver is already on the way. A cancellation fee may apply."));
-      var row = el("div", "sheet-actions");
-      var keep = el("button", "ghost", "Keep ride"); keep.type = "button"; keep.addEventListener("click", closeTripSheet);
-      var go = el("button", "primary", "Yes, cancel"); go.type = "button";
-      go.addEventListener("click", function () {
-        go.disabled = true;
-        api("/ride/cancel", { method: "POST", body: JSON.stringify({ reason: "Cancelled by passenger" }) }).then(function (r) {
-          if (!r.body || r.body.status !== true) throw new Error(r.body && r.body.message || "Could not cancel this ride.");
-          closeTripSheet();
-          var fee = Number(r.body.cancellation_fee || 0);
-          setPassengerMessage(fee > 0 ? "Ride cancelled. A fee of " + money(fee, trip.currency) + " was charged." : "Ride cancelled.", "ok");
-          loadCurrentRide(); loadHistory();
-        }).catch(function (e) { go.disabled = false; closeTripSheet(); setTripMessage(e.message, "err"); });
+    // Ask the server for the exact fee and the reasons; if that fails the passenger can still cancel.
+    api("/ride/cancel-info").then(function (r) { return (r.body && r.body.status === true) ? r.body : {}; }, function () { return {}; }).then(function (info) {
+      openTripSheet(function (h) {
+        h.append(sheetTitle("Cancel this ride?"));
+        h.append(el("p", "muted", trip.status === "searching" ? "We will stop looking for a driver. It is free." : "Your driver is on the way."));
+        h.append(cancelPicker({
+          reasons: info.reasons, feeNote: feeLine(info, trip.currency), keepLabel: "Keep ride", confirmLabel: "Yes, cancel", onKeep: closeTripSheet,
+          onConfirm: function (choice, go) {
+            api("/ride/cancel", { method: "POST", body: JSON.stringify({ reason_code: choice.code || undefined, note: choice.note || undefined }) }).then(function (r) {
+              if (!r.body || r.body.status !== true) throw new Error(r.body && r.body.message || "Could not cancel this ride.");
+              closeTripSheet();
+              var fee = Number(r.body.cancellation_fee || 0);
+              setPassengerMessage(r.body.fee_under_review ? "Ride cancelled. We are reviewing whether a cancellation fee applies and will not charge you until then." : fee > 0 ? "Ride cancelled. A fee of " + money(fee, trip.currency) + " was charged." : "Ride cancelled.", "ok");
+              loadCurrentRide(); loadHistory();
+            }).catch(function (e) { go.disabled = false; closeTripSheet(); setTripMessage(e.message, "err"); });
+          }
+        }));
       });
-      row.append(keep, go); h.append(row);
     });
   }
   function clearTripMarkers() { tripMarkers.forEach(removeMapMarker); tripMarkers = []; }
@@ -2632,9 +2669,9 @@
     });
     return f;
   }
-  function stepRequest(path, okMsg) {
+  function stepRequest(path, okMsg, body) {
     if (driverBusy) return; driverBusy = true;
-    return api(path, { method: "POST", body: "{}" }).then(function (r) {
+    return api(path, { method: "POST", body: body ? JSON.stringify(body) : "{}" }).then(function (r) {
       if (r.status < 200 || r.status >= 300 || (r.body && r.body.status === false)) throw new Error(dFail(r, "That action could not be completed."));
       if (okMsg) setMsg($("driverMsg"), okMsg, "ok"); else setMsg($("driverMsg"), "", "");
       return r;
@@ -2697,10 +2734,25 @@
       else if (next && next.status === "arrived") add("Stop " + next.sequence + " done", "primary", go("/driver/rides/" + a.id + "/stops/" + next.id + "/complete"));
       else add("Complete trip", "primary", function () { finishTrip(a); }, !!(c && c.pin_required));
     }
+    var releaseBox = el("div", "release-box");
     if (a.status === "accepted" || a.status === "arrived") add("Release this request", "ghost", function () {
-      if (window.confirm("Release this request? It goes back to nearby drivers and the passenger is not charged.")) go("/driver/rides/" + a.id + "/cancel")();
+      if (releaseBox.firstChild) { clear(releaseBox); return; }
+      api("/driver/cancel-reasons").then(function (r) { return (r.body && r.body.status === true) ? r.body.reasons || [] : []; }, function () { return []; }).then(function (reasons) {
+        clear(releaseBox);
+        releaseBox.appendChild(el("p", "muted", "It goes back to nearby drivers and the passenger is not charged."));
+        releaseBox.appendChild(cancelPicker({
+          reasons: reasons, keepLabel: "Keep trip", confirmLabel: "Release request", onKeep: function () { clear(releaseBox); },
+          onConfirm: function (choice, btn) {
+            var body = {}; if (choice.code) body.reason_code = choice.code; if (choice.note) body.note = choice.note;
+            var p = stepRequest("/driver/rides/" + a.id + "/cancel", "Request released.", body);
+            if (!p) { btn.disabled = false; return; }
+            p.then(function (r) { if (r) loadDriverRequests(true); else btn.disabled = false; });
+          }
+        }));
+      });
     });
     card.appendChild(actions);
+    card.appendChild(releaseBox);
     box.appendChild(card);
   }
   function renderDone(box) {

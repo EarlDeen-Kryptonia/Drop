@@ -14,6 +14,7 @@ import { ALL_PERMISSIONS } from "../lib/permissions";
 import { getSetting } from "../lib/driver-application";
 import { nearbyMapSettings } from "../lib/nearby-drivers";
 import { viewingEnabled } from "../lib/request-views";
+import { chargeCancellationFee } from "../lib/ride-settlement";
 
 export const adminCatalogRoutes = new Hono<AppEnv>();
 type C = Context<AppEnv>;
@@ -521,6 +522,103 @@ adminCatalogRoutes.put("/admin/ride-stop-settings", ...guard("ride_order edit"),
   return c.json({ message: "Route stop limit saved.", max_additional_stops: max });
 });
 
+
+// ---------------------------------------------------------------------------
+// Cancellation reasons, the log of cancellations, and the fee review list
+// ---------------------------------------------------------------------------
+const FAULTS = ["none", "rider", "driver", "safety"] as const;
+
+adminCatalogRoutes.get("/admin/cancellations", ...guard("ride_order list"), async (c) => {
+  const db = c.get("db");
+  try {
+    const reasons = (await db.query("select id, audience, stage, code, label, fault, sort, active from app.cancel_reasons order by audience, sort, id")).rows;
+    const stats = (
+      await db.query(
+        `select actor, coalesce(reason_code, 'none') as code, coalesce(max(reason_label), 'No reason picked') as label, count(*)::int as n
+           from app.ride_cancellations where created_at > now() - interval '30 days' group by actor, coalesce(reason_code, 'none') order by n desc`,
+      )
+    ).rows;
+    const reviews = (
+      await db.query(
+        `select x.id, x.ride_id, x.reason_label, x.note, x.fault, x.fee_due, x.created_at, r.currency,
+                ru.first_name as rider_first_name, ru.last_name as rider_last_name, du.first_name as driver_first_name, du.last_name as driver_last_name
+           from app.ride_cancellations x
+           join app.ride_requests r on r.id = x.ride_id
+           left join app.users ru on ru.id = r.rider_id
+           left join app.users du on du.id = r.driver_id
+          where x.fee_review = 'pending' order by x.created_at limit 100`,
+      )
+    ).rows;
+    const unpaid = (
+      await db.query(`select count(*)::int as n, coalesce(sum(fee_unpaid), 0) as total from app.ride_cancellations where fee_unpaid > 0 and created_at > now() - interval '30 days'`)
+    ).rows[0];
+    return c.json({ data: { reasons, stats, reviews, unpaid: { count: Number(unpaid.n), total: Number(unpaid.total) } } });
+  } catch (e) {
+    if (["42P01", "42703"].includes((e as { code?: string }).code ?? "")) return c.json({ data: { reasons: [], stats: [], reviews: [], unpaid: { count: 0, total: 0 }, not_ready: true } });
+    throw e;
+  }
+});
+
+const reasonBody = z.object({
+  label: z.string().trim().min(2).max(80).optional(),
+  fault: z.enum(FAULTS).optional(),
+  sort: z.coerce.number().int().min(0).max(9999).optional(),
+  active: z.union([z.boolean(), z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true")]).optional(),
+});
+
+adminCatalogRoutes.put("/admin/cancel-reasons/:id", ...guard("ride_order edit"), async (c) => {
+  const id = idParam(c);
+  if (!id) return notFound(c);
+  const p = reasonBody.safeParse(await readBody(c));
+  if (!p.success) return validationFailed(c, zodErrors(p.error));
+  const { keys, sql, values } = setClause(p.data);
+  if (!keys.length) return c.json({ message: "Nothing to change.", status: 422 }, 422);
+  const r = await c.get("db").query(`update app.cancel_reasons set ${sql} where id = $${keys.length + 1} returning id`, [...values, id]);
+  if (!r.rowCount) return notFound(c);
+  await audit(c, "cancel_reason_update", String(id), p.data);
+  return c.json({ message: "Saved." });
+});
+
+adminCatalogRoutes.post("/admin/cancel-reasons", ...guard("ride_order edit"), async (c) => {
+  const p = z.object({ audience: z.enum(["rider", "driver"]), stage: z.enum(["searching", "accepted", "any"]), label: z.string().trim().min(2).max(80), fault: z.enum(FAULTS).default("none") }).safeParse(await readBody(c));
+  if (!p.success) return validationFailed(c, zodErrors(p.error));
+  const code = `custom_${Date.now().toString(36)}`;
+  const r = await c.get("db").query(
+    "insert into app.cancel_reasons (audience, stage, code, label, fault, sort) values ($1, $2, $3, $4, $5, 500) returning id",
+    [p.data.audience, p.data.stage, code, p.data.label, p.data.fault],
+  );
+  await audit(c, "cancel_reason_create", String(r.rows[0].id), { ...p.data, code });
+  return c.json({ message: "Added.", id: Number(r.rows[0].id) });
+});
+
+/** The admin's decision on a held fee. Charging uses the same wallet rules as any cancellation fee; waiving charges nothing. */
+adminCatalogRoutes.post("/admin/cancellations/:id/fee", ...guard("ride_order edit"), async (c) => {
+  const id = idParam(c);
+  if (!id) return notFound(c);
+  const p = z.object({ action: z.enum(["charge", "waive"]) }).safeParse(await readBody(c));
+  if (!p.success) return validationFailed(c, zodErrors(p.error));
+  const db = c.get("db");
+  const me = c.get("user").id;
+  // Claim it first so two admins cannot both act on the same row.
+  const claimed = (await db.query(
+    `update app.ride_cancellations set fee_review = $2, reviewed_by = $3, reviewed_at = now() where id = $1 and fee_review = 'pending' returning ride_id, fee_due`,
+    [id, p.data.action === "charge" ? "charged" : "waived", me],
+  )).rows[0];
+  if (!claimed) return c.json({ message: "That fee is not waiting for review.", status: 409 }, 409);
+  let charged = 0;
+  if (p.data.action === "charge") {
+    try {
+      const ride = (await db.query("select * from app.ride_requests where id = $1", [claimed.ride_id])).rows[0];
+      charged = ride ? await chargeCancellationFee(db, { ...ride, status_before: "arrived" }, 0) : 0;
+      await db.query("update app.ride_cancellations set fee_charged = $2, fee_unpaid = $3 where id = $1", [id, charged, Math.max(0, Number(claimed.fee_due) - charged)]);
+    } catch (e) {
+      await db.query("update app.ride_cancellations set fee_review = 'pending', reviewed_by = null, reviewed_at = null where id = $1", [id]);
+      throw e;
+    }
+  }
+  await audit(c, "cancellation_fee_review", String(id), { action: p.data.action, charged });
+  return c.json({ message: p.data.action === "charge" ? "Fee charged." : "Fee waived.", charged });
+});
 
 /** Whether passengers see nearby cars on the map, and how many at most. */
 adminCatalogRoutes.get("/admin/nearby-drivers-settings", ...guard("ride_order list"), async (c) => {

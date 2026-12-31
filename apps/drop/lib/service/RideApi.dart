@@ -221,7 +221,17 @@ class RideApi {
   /// The passenger's open ride, or null inside `data`.
   static Future<Map<String, dynamic>> current() => _get('ride/current');
 
-  static Future<Map<String, dynamic>> cancel([String? reason]) => _post('ride/cancel', {if (reason != null && reason.isNotEmpty) 'reason': reason});
+  static Future<Map<String, dynamic>> cancel([String? reason, String? reasonCode, String? note]) => _post('ride/cancel', {
+        if (reason != null && reason.isNotEmpty) 'reason': reason,
+        if (reasonCode != null && reasonCode.isNotEmpty) 'reason_code': reasonCode,
+        if (note != null && note.isNotEmpty) 'note': note,
+      });
+
+  /// Before cancelling: the exact fee, the free window left and the reasons to pick from.
+  static Future<Map<String, dynamic>> cancelInfo() => _get('ride/cancel-info');
+
+  /// Driver: the reasons offered when cancelling a trip before it starts.
+  static Future<Map<String, dynamic>> driverCancelReasons() => _get('driver/cancel-reasons');
 
   static Future<Map<String, dynamic>> history() => _get('ride/history');
 
@@ -297,7 +307,10 @@ class RideApi {
   /// Passenger: has the driver confirmed the cash for this finished trip?
   static Future<Map<String, dynamic>> ridePayment(int id) => _get('ride/$id/payment');
 
-  static Future<Map<String, dynamic>> driverCancel(int id) => _post('driver/rides/$id/cancel');
+  static Future<Map<String, dynamic>> driverCancel(int id, {String? reasonCode, String? note}) => _post('driver/rides/$id/cancel', {
+        if (reasonCode != null && reasonCode.isNotEmpty) 'reason_code': reasonCode,
+        if (note != null && note.isNotEmpty) 'note': note,
+      });
 
   static Future<Map<String, dynamic>> driverHistory() => _get('driver/rides/history');
 
