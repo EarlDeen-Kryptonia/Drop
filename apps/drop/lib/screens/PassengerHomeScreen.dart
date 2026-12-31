@@ -1041,8 +1041,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
       confirmLabel: 'Cancel ride',
       feeNote: feeNote,
     );
-    final ok = choice != null;
-    if (ok != true || busy) return;
+    if (choice == null || busy) return;
     setState(() => busy = true);
     try {
       final res = await RideApi.cancel(null, choice.code, choice.note);
