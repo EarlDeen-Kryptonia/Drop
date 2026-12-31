@@ -37,7 +37,6 @@ class DropViewingCard extends StatelessWidget {
     return Container(
       width: 38,
       height: 38,
-      margin: EdgeInsets.only(left: i == 0 ? 0 : -12),
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: bg,
@@ -56,6 +55,7 @@ class DropViewingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shown = count > 3 ? 2 : count.clamp(0, 3);
+    final faces = shown + (count > 3 ? 1 : 0);
     final headline = count == 0 ? 'Waiting for drivers' : (count == 1 ? 'driver viewing' : 'drivers viewing');
     final sub = count == 0 ? 'No driver has opened your request yet' : 'They can see your trip';
     final label = count == 0 ? 'Waiting for drivers. No driver has opened your request yet.' : '$count ${count == 1 ? 'driver is' : 'drivers are'} viewing your request.';
@@ -71,10 +71,15 @@ class DropViewingCard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 8, 16, 8),
           child: Row(children: [
             if (count > 0) ...[
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                for (var i = 0; i < shown; i++) _face(context, i),
-                if (count > 3) _face(context, 2, more: '+${count - 2}'),
-              ]),
+              // Overlapping avatars: each one sits 26 px right of the last (38 px wide, so they overlap by 12).
+              SizedBox(
+                width: 38.0 + (faces - 1) * 26.0,
+                height: 38,
+                child: Stack(children: [
+                  for (var i = 0; i < shown; i++) Positioned(left: i * 26.0, child: _face(context, i)),
+                  if (count > 3) Positioned(left: shown * 26.0, child: _face(context, 2, more: '+${count - 2}')),
+                ]),
+              ),
               const SizedBox(width: 12),
             ],
             Expanded(
