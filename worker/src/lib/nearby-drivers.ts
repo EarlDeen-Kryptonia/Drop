@@ -24,10 +24,10 @@ export type NearbyCar = { id: string; service_id: number; map_icon: string; lat:
  * Online, approved drivers who are free and have shared their position in the last 2 minutes, close to a point.
  * Same rules as the "N nearby" count on the ride types, but fresher. No names, ratings or any personal detail.
  */
-export async function nearbyCars(db: Client, p: { lat: number; lng: number; serviceId?: number | null }): Promise<{ enabled: boolean; cars: NearbyCar[] }> {
+export async function nearbyCars(db: Client, p: { lat: number; lng: number; serviceId?: number | null }): Promise<{ enabled: boolean; cars: NearbyCar[]; radius_m: number }> {
   const s = await nearbyMapSettings(db);
-  if (!s.enabled || s.max === 0) return { enabled: s.enabled, cars: [] };
   const radius = await getSetting(db, "nearby_driver_radius_m", 5000);
+  if (!s.enabled || s.max === 0) return { enabled: s.enabled, cars: [], radius_m: radius };
   const rows = (await db.query(
     `select u.id, u.latitude, u.longitude, u.current_heading, p.service_id, s.category, s.map_icon_key
        from app.users u
@@ -54,5 +54,5 @@ export async function nearbyCars(db: Client, p: { lat: number; lng: number; serv
       heading: Number.isFinite(h) && h > 0 && h <= 360 ? Math.round(h) : null,
     });
   }
-  return { enabled: true, cars };
+  return { enabled: true, cars, radius_m: radius };
 }

@@ -1292,10 +1292,50 @@
     });
     Object.keys(carMarkers).forEach(function (k) { if (!seen[k]) { if (carMarkers[k].raf) cancelAnimationFrame(carMarkers[k].raf); removeMapMarker(carMarkers[k].marker); delete carMarkers[k]; } });
   }
+  // ---------- The "Nearby area" ring while Finding your driver is showing ----------
+  var searchRing = null, searchRingKey = "", searchRingFitted = null;
+  function ringPolygon(c, meters, n) {
+    var pts = [], R = 6378137, d = meters / R, lat = c.lat * Math.PI / 180;
+    for (var i = 0; i <= n; i++) {
+      var a = 2 * Math.PI * i / n;
+      pts.push([c.lng + (d * Math.sin(a) / Math.cos(lat)) * 180 / Math.PI, c.lat + (d * Math.cos(a)) * 180 / Math.PI]);
+    }
+    return pts;
+  }
+  function clearSearchRing() {
+    if (!searchRing) { searchRingKey = ""; return; }
+    try {
+      if (searchRing === "mapbox") { ["searchRingFill", "searchRingLine"].forEach(function (id) { if (rideMap.getLayer(id)) rideMap.removeLayer(id); }); if (rideMap.getSource("searchRing")) rideMap.removeSource("searchRing"); }
+      else if (rideMap && rideMap.removeLayer) rideMap.removeLayer(searchRing);
+    } catch (e) { /* the map may already be gone */ }
+    searchRing = null; searchRingKey = "";
+  }
+  function drawSearchRing(center, meters, tripId) {
+    if (!rideMap || !center || !(meters >= 200)) return;
+    var key = center.lat.toFixed(5) + "," + center.lng.toFixed(5) + "," + Math.round(meters);
+    if (key === searchRingKey) return;
+    clearSearchRing(); searchRingKey = key;
+    var poly = ringPolygon(center, meters, 72);
+    if (mapProvider === "mapbox" && window.mapboxgl) {
+      var add = function () {
+        if (rideMap.getSource("searchRing")) return;
+        rideMap.addSource("searchRing", { type: "geojson", data: { type: "Feature", geometry: { type: "Polygon", coordinates: [poly] } } });
+        rideMap.addLayer({ id: "searchRingFill", type: "fill", source: "searchRing", paint: { "fill-color": "#e8470f", "fill-opacity": 0.1 } });
+        rideMap.addLayer({ id: "searchRingLine", type: "line", source: "searchRing", paint: { "line-color": "#e8470f", "line-width": 2, "line-dasharray": [2, 2] } });
+      };
+      if (rideMap.isStyleLoaded()) add(); else rideMap.once("load", add);
+      searchRing = "mapbox";
+      if (searchRingFitted !== tripId) { searchRingFitted = tripId; var b = new mapboxgl.LngLatBounds(); poly.forEach(function (p) { b.extend(p); }); rideMap.fitBounds(b, { padding: 40, duration: 600 }); }
+    } else if (window.L) {
+      searchRing = L.circle([center.lat, center.lng], { radius: meters, color: "#e8470f", weight: 2, dashArray: "6 6", fillColor: "#e8470f", fillOpacity: 0.1, interactive: false }).addTo(rideMap);
+      if (searchRingFitted !== tripId) { searchRingFitted = tripId; rideMap.fitBounds(searchRing.getBounds(), { padding: [40, 40] }); }
+    }
+  }
   function pollCars() {
     if (carsBusy || carsOff) return;
     // Cars show while planning, choosing and while "Finding your driver" is on screen; once a driver accepts they go.
     var searching = activeTrip && activeTrip.status === "searching" && activeTrip.pickup && activeTrip.pickup.lat != null;
+    if (!searching) clearSearchRing();
     if ((activeTrip && !searching) || !rideMap || (!searching && !pickupPoint) || document.visibilityState !== "visible") { if (activeTrip && !searching) clearCars(); return; }
     carsBusy = true;
     var from = searching ? { lat: Number(activeTrip.pickup.lat), lng: Number(activeTrip.pickup.lng) } : pickupPoint;
@@ -1305,7 +1345,8 @@
       carsBusy = false;
       var b = r.body || {};
       if (!r.ok) return;
-      if (b.enabled === false) { carsOff = true; clearCars(); setTimeout(function () { carsOff = false; }, 120000); return; }
+      if (b.enabled === false) { carsOff = true; clearCars(); clearSearchRing(); setTimeout(function () { carsOff = false; }, 120000); return; }
+      if (searching) drawSearchRing(from, Number(b.radius_m) || 5000, activeTrip.id);
       showCars(b.drivers || []);
     }).catch(function () { carsBusy = false; });
   }

@@ -234,8 +234,17 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
   final Map<String, double> _carHeading = {};
   bool _carsBusy = false;
   bool _carsOff = false;
+  double _searchRadius = 5000;
+  Object? _ringFitted;
 
   /// True while "Finding your driver" is on screen: the cars around the pickup stay visible until a driver accepts.
+  DropRing? get _searchRing {
+    if (!_searchingNow || _carsOff) return null;
+    final rp = _m(ride!['pickup']);
+    if (rp.isEmpty) return null;
+    return DropRing(LatLng(_d(rp['lat']), _d(rp['lng'])), _searchRadius);
+  }
+
   bool get _searchingNow => phase == _Phase.trip && ride?['status'] == 'searching';
 
   Future<void> _loadCars() async {
@@ -259,6 +268,15 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
         Timer(const Duration(minutes: 2), () => _carsOff = false);
         setState(() => _cars = []);
         return;
+      }
+      final rad = _d(r['radius_m']);
+      if (rad >= 200) _searchRadius = rad;
+      // When the search starts, show the whole search area once so the ring and the cars are both in view.
+      if (searching && _ringFitted != ride?['id']) {
+        _ringFitted = ride?['id'];
+        final ring = DropRing(p, _searchRadius);
+        final pts = ring.points(8);
+        _map.fitPoints(pts);
       }
       const dist = Distance();
       final next = _l(r['drivers']).map(_m).toList();
@@ -1281,6 +1299,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
             mapboxStyleUri: mapConfig.mapboxStyleUri, darkStyleUrl: mapConfig.darkStyleUrl, mapboxDarkStyleUri: mapConfig.mapboxDarkStyleUri,
             showRegionBorders: mapConfig.mapboxRegionBorderingEnabled,
             regionBoundaries: regionBoundaries,
+            ring: _searchRing,
             initialCenter: pickup ?? center,
             controller: _map,
             showMyLocation: false,
