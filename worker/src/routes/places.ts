@@ -46,9 +46,17 @@ placeRoutes.get("/places/search", withDb, requireWebOrBearer, async (c) => {
     if (!token) sources.mapbox = "no_token";
     else {
       try {
-        const res = await fetch(mapboxSearchUrl(token, q, near, await placesCountry(c.get("db"))), { signal: AbortSignal.timeout(3500) });
-        if (res.ok) { const found = mapboxHits(await res.json()); lists.push(found); sources.mapbox = "ok:" + found.length; }
-        else sources.mapbox = "http_" + res.status;
+        const country = await placesCountry(c.get("db"));
+        const res = await fetch(mapboxSearchUrl(token, q, near, country), { signal: AbortSignal.timeout(3500) });
+        if (res.ok) {
+          let found = mapboxHits(await res.json());
+          // Nothing for the whole text: try again as a half-typed word.
+          if (found.length === 0) {
+            const again = await fetch(mapboxSearchUrl(token, q, near, country, true), { signal: AbortSignal.timeout(2500) }).catch(() => null);
+            if (again?.ok) found = mapboxHits(await again.json());
+          }
+          lists.push(found); sources.mapbox = "ok:" + found.length;
+        } else sources.mapbox = "http_" + res.status;
       } catch { sources.mapbox = "error"; }
     }
   }

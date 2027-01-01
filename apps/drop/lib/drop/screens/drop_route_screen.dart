@@ -375,7 +375,7 @@ class _DropRouteScreenState extends State<DropRouteScreen> {
                 ]),
               ),
             const SizedBox(height: 14),
-            if (_adding == null) Row(children: tabs),
+            if (_adding == null) SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: tabs)),
             const SizedBox(height: 4),
             Expanded(child: ListView(padding: EdgeInsets.zero, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: body)),
           ]),
