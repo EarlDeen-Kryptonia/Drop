@@ -86,6 +86,16 @@ class DriverApplicationApi {
     return data.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
   }
 
+  /// Suggests a name for a pin. It waits for an admin before anyone else can search for it.
+  static Future<String> suggestPlace({required String name, required String kind, required double latitude, required double longitude, String? address}) async {
+    final response = await _send(() async => http.post(
+          _uri('places/suggest'),
+          headers: await _headers(contentType: 'application/json'),
+          body: jsonEncode({'name': name, 'kind': kind, 'lat': latitude, 'lng': longitude, if (address != null && address.isNotEmpty) 'address': address}),
+        ));
+    return response['message']?.toString() ?? 'Thanks! We will check it and add it to the map search.';
+  }
+
   /// Ride types, required documents and rules (minimum age, licence years, upload size).
   static Future<Map<String, dynamic>> requirements() async => _send(() async => http.get(_uri('driver/requirements'), headers: await _headers()), readKey: 'driver/requirements');
 

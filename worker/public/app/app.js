@@ -1133,11 +1133,24 @@
           var hits = r.body && r.body.data || [];
           list.innerHTML = "";
           if (!Array.isArray(hits) || !hits.length) {
-            var empty = document.createElement("div"); empty.className = "address-suggestion-empty"; empty.textContent = "No matching places. Try a nearby landmark or a more specific address."; list.appendChild(empty); list.hidden = false; return;
+            var empty = document.createElement("div"); empty.className = "address-suggestion-empty"; empty.textContent = "No matching places. Try a nearby landmark or a more specific address."; list.appendChild(empty);
+            var pinKey = typeof target === "function" ? target() : target, pin = pinKey === "dropoff" ? dropoffPoint : pinKey === "pickup" ? pickupPoint : null;
+            var offer = document.createElement("button"); offer.type = "button"; offer.className = "address-suggestion";
+            var offerTitle = document.createElement("strong"); offerTitle.textContent = pin ? "Name the place at my map pin \u201C" + q + "\u201D" : "Can\u2019t find it? Tap the map to pin it, then search again to name it";
+            offer.appendChild(offerTitle);
+            if (pin) {
+              offer.addEventListener("mousedown", function (event) {
+                event.preventDefault(); offerTitle.textContent = "Sending\u2026";
+                api("/places/suggest", { method: "POST", contentType: "application/json", body: JSON.stringify({ name: q, kind: "other", lat: pin.lat, lng: pin.lng }) }).then(function (res) {
+                  offerTitle.textContent = res.ok ? "Thanks! We will check it and add it to the map search." : ((res.body && res.body.message) || "We could not send that. Try again.");
+                }).catch(function () { offerTitle.textContent = "We could not send that. Try again."; });
+              });
+            }
+            list.appendChild(offer); list.hidden = false; return;
           }
           hits.slice(0, 8).forEach(function (hit) {
             var option = document.createElement("button"); option.type = "button"; option.className = "address-suggestion"; option.setAttribute("role", "option");
-            var title = document.createElement("strong"); title.textContent = hit.title || hit.subtitle || "Place";
+            var title = document.createElement("strong"); title.textContent = placeTitle(hit);
             var subtitle = document.createElement("small"); subtitle.textContent = hit.subtitle || "";
             option.append(title, subtitle);
             option.addEventListener("mousedown", function (event) { event.preventDefault(); choose(hit); });
@@ -1156,6 +1169,8 @@
     });
     input.addEventListener("blur", function () { setTimeout(close, 160); });
   }
+  var PLACE_EMOJI = { hotel: "\uD83C\uDFE8", lounge: "\uD83C\uDF78", bar: "\uD83C\uDF7A", restaurant: "\uD83C\uDF7D\uFE0F", shop: "\uD83D\uDECD\uFE0F", business: "\uD83C\uDFEC", school: "\uD83C\uDF93", hospital: "\uD83C\uDFE5", church: "\u26EA", mosque: "\uD83D\uDD4C", market: "\uD83E\uDDFA", junction: "\uD83D\uDEA6", area: "\uD83D\uDDFA\uFE0F", landmark: "\uD83D\uDEA9", office: "\uD83C\uDFE2", other: "\uD83D\uDCCD" };
+  function placeTitle(hit) { return (hit.kind && PLACE_EMOJI[hit.kind] ? PLACE_EMOJI[hit.kind] + " " : "") + (hit.title || hit.subtitle || "Place"); }
   function invalidateRideQuote() {
     lastQuote = null; selectedRideType = null;
     $("fareOptions").innerHTML = "";
@@ -2033,7 +2048,7 @@
             if (!hits.length) { setMsg(msg, "No matching places. Try a nearby landmark.", "err"); return; }
             hits.slice(0, 8).forEach(function (hit) {
               var b = el("button", "address-suggestion"); b.type = "button";
-              b.append(el("strong", "", hit.title || hit.subtitle || "Place"), el("small", "", hit.subtitle || ""));
+              b.append(el("strong", "", placeTitle(hit)), el("small", "", hit.subtitle || ""));
               b.addEventListener("click", function () { onPick({ address: [hit.title, hit.subtitle].filter(Boolean).join(", "), lat: Number(hit.lat), lng: Number(hit.lng) }); });
               list.append(b);
             });

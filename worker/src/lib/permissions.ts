@@ -28,6 +28,7 @@ export const MODULES: { key: string; label: string; actions: string[] }[] = [
   { key: "complaint", label: "Complaints", actions: ["list", "edit"] },
   { key: "bank", label: "Banks", actions: ["list", "edit"] },
   { key: "map_settings", label: "Maps", actions: ["list", "edit"] },
+  { key: "known_places", label: "DROP Places (places that map search cannot find, suggestions)", actions: ["list", "add", "edit"] },
   { key: "brand", label: "Brand and web app (name, colours, install icons)", actions: ["list", "edit"] },
   { key: "ride_order", label: "Order Ride", actions: ["list", "add", "edit"] },
   { key: "push_settings", label: "Push notifications", actions: ["list", "edit"] },

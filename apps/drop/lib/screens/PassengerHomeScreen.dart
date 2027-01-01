@@ -39,6 +39,7 @@ import '../service/AirportTransfer.dart';
 import '../drop/widgets/drop_ride_type_strip.dart';
 import '../drop/widgets/drop_sos_sheet.dart';
 import '../drop/widgets/drop_ride_ui.dart';
+import '../drop/widgets/drop_place_kind.dart';
 import '../service/DriverApplicationApi.dart' show ApiFailure, DriverApplicationApi;
 import '../service/RouteLineApi.dart';
 import '../drop/widgets/drop_extras.dart';
@@ -631,7 +632,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
               for (final h in hits)
                 ListTile(
                   key: ValueKey('place-hit-${h['title']}'),
-                  leading: const Icon(Icons.place_outlined),
+                  leading: Icon(dropPlaceIcon(h['kind'], fallback: Icons.place_outlined)),
                   title: Text('${h['title']}', maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text('${h['subtitle'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
                   trailing: h['distance_km'] == null ? null : Text('${h['distance_km']} km'),
@@ -750,6 +751,20 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     if (mounted && _stopFromFares) {
       _stopFromFares = false;
       await _confirmDropoff();
+    }
+  }
+
+  /// The passenger names the pin they are on ("Qube luxury lifestyle"). It goes to an admin before anyone else can search for it.
+  Future<void> _nameThisPlace() async {
+    final named = await showNamePlaceSheet(context, address: dropAddress);
+    if (named == null || !mounted) return;
+    try {
+      final message = await DriverApplicationApi.suggestPlace(name: named.name, kind: named.kind, latitude: center.latitude, longitude: center.longitude, address: dropAddress);
+      if (mounted) _say(message);
+    } on ApiFailure catch (e) {
+      if (mounted) _say(e.message);
+    } catch (_) {
+      if (mounted) _say('We could not send that. Check your connection and try again.');
     }
   }
 
@@ -1536,6 +1551,8 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
           const SizedBox(width: 8),
           Expanded(child: Text(dropAddress.isEmpty ? 'Move the map to choose your drop-off' : dropAddress, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
         ]),
+        if (dropAddress.isNotEmpty && !busy)
+          Align(alignment: Alignment.centerLeft, child: TextButton.icon(key: const ValueKey('name-this-place'), onPressed: _nameThisPlace, icon: const Icon(Icons.edit_location_alt_outlined, size: 18), label: const Text('Name this place'))),
         if (maxAdditionalStops > 0) ...[
           const SizedBox(height: 10),
           for (var i = 0; i < additionalStops.length; i++)

@@ -7,6 +7,7 @@ import '../../service/DriverApplicationApi.dart';
 import '../../drop/design/drop_theme.dart';
 import '../design/drop_design.dart';
 import '../../widgets/drop_car_loader.dart';
+import '../widgets/drop_place_kind.dart';
 
 /// What the rider chose on the "Enter your route" screen.
 class DropRouteResult {
@@ -251,7 +252,7 @@ class _DropRouteScreenState extends State<DropRouteScreen> {
     return [
       for (final p in _results)
         _tile(
-          icon: Icons.location_on_outlined,
+          icon: dropPlaceIcon(p['kind']),
           title: p['title']?.toString() ?? '',
           subtitle: p['subtitle']?.toString() ?? '',
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [

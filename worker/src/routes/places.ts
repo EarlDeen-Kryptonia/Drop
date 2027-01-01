@@ -8,6 +8,7 @@ import { readBody, validationFailed } from "../lib/legacy";
 import { haversineKm } from "../lib/routing";
 import { mapSettings, mapboxSearchToken, placesCountry } from "../lib/maps";
 import { mapboxHits, mapboxSearchUrl, mergeHits, type Hit } from "../lib/place-search";
+import { dropOverridden, isKind, normName, placeHit, searchKnownPlaces } from "../lib/known-places";
 
 /** Place search and the passenger's saved places (Home, Work, others). */
 export const placeRoutes = new Hono<AppEnv>();
@@ -104,8 +105,13 @@ placeRoutes.get("/places/search", withDb, requireWebOrBearer, async (c) => {
     } catch { /* no results */ }
   }
 
-  const out = mergeHits(lists).map((h) => ({ ...h, distance_km: near ? Math.round(haversineKm(near, { lat: h.lat, lng: h.lng }) * 10) / 10 : null }));
-  if (near) out.sort((a, b) => (a.distance_km ?? 0) - (b.distance_km ?? 0));
+  // DROP's own places come first, and replace a provider's hit for the same place (a provider can pin it somewhere else entirely).
+  const known = await searchKnownPlaces(c.get("db"), q, near);
+  if (known.length) sources.drop = "ok:" + known.length;
+  const merged = mergeHits([known.map(placeHit), ...lists.map((l) => dropOverridden(known, l))]);
+  const out = merged.map((h) => ({ ...h, distance_km: near ? Math.round(haversineKm(near, { lat: h.lat, lng: h.lng }) * 10) / 10 : null }));
+  // Distance orders the provider hits; DROP's own places keep their place at the top.
+  if (near) out.sort((a, b) => Number(!!b.known) - Number(!!a.known) || (a.distance_km ?? 0) - (b.distance_km ?? 0));
   return c.json({ data: out, sources });
 });
 
@@ -153,4 +159,39 @@ placeRoutes.post("/places/saved", withDb, requireWebOrBearer, async (c) => {
 placeRoutes.delete("/places/saved/:id", withDb, requireWebOrBearer, async (c) => {
   await c.get("db").query("delete from app.saved_places where id = $1 and user_id = $2", [c.req.param("id"), c.get("user").id]);
   return c.json({ message: "Removed." });
+});
+
+/**
+ * A passenger (or driver) names a pin: "this is Qube luxury lifestyle". It waits as pending until an admin approves it, and only then
+ * shows in anyone's search. Limits keep it from being spammed: 5 a day each, and the same name near the same spot is not added twice.
+ */
+placeRoutes.post("/places/suggest", withDb, requireWebOrBearer, async (c) => {
+  const body = (await readBody(c)) as Record<string, unknown>;
+  const name = String(body.name ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const lat = Number(body.lat), lng = Number(body.lng);
+  const kind = isKind(body.kind) ? body.kind : "other";
+  const address = String(body.address ?? "").trim().slice(0, 200) || null;
+  const errors: Record<string, string[]> = {};
+  if (name.length < 2) errors.name = ["Type the name of the place (at least 2 characters)."];
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) errors.lat = ["Choose the place on the map first."];
+  if (Object.keys(errors).length) return validationFailed(c, errors);
+  const db = c.get("db"), user = c.get("user");
+  try {
+    const today = await db.query("select count(*)::int as n from app.known_places where submitted_by = $1 and created_at > now() - interval '24 hours'", [user.id]);
+    if (Number(today.rows[0].n) >= 5) return c.json({ message: "You have suggested 5 places today. Try again tomorrow.", status: 429 }, 429);
+    const dup = await db.query(
+      "select 1 from app.known_places where status in ('approved', 'pending') and lower(name) = lower($1) and abs(lat - $2) < 0.003 and abs(lng - $3) < 0.003 limit 1",
+      [name, lat, lng],
+    );
+    if (!dup.rowCount) {
+      await db.query(
+        `insert into app.known_places (name, kind, aliases, search_text, address, lat, lng, status, source, submitted_by)
+         values ($1, $2, '{}', $3, $4, $5, $6, 'pending', $7, $8)`,
+        [name, kind, normName(name), address, lat, lng, user.user_type === "driver" ? "driver" : "passenger", user.id],
+      );
+    }
+    return c.json({ message: "Thanks! We will check it and add it to the map search." });
+  } catch {
+    return c.json({ message: "Naming places is not switched on yet.", status: 503 }, 503);
+  }
 });
