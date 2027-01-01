@@ -1294,9 +1294,13 @@
   }
   function pollCars() {
     if (carsBusy || carsOff) return;
-    if (activeTrip || !rideMap || !pickupPoint || document.visibilityState !== "visible") { if (activeTrip) clearCars(); return; }
+    // Cars show while planning, choosing and while "Finding your driver" is on screen; once a driver accepts they go.
+    var searching = activeTrip && activeTrip.status === "searching" && activeTrip.pickup && activeTrip.pickup.lat != null;
+    if ((activeTrip && !searching) || !rideMap || (!searching && !pickupPoint) || document.visibilityState !== "visible") { if (activeTrip && !searching) clearCars(); return; }
     carsBusy = true;
-    var q = "?lat=" + pickupPoint.lat + "&lng=" + pickupPoint.lng + (selectedRideType && selectedRideType.id ? "&service_id=" + selectedRideType.id : "");
+    var from = searching ? { lat: Number(activeTrip.pickup.lat), lng: Number(activeTrip.pickup.lng) } : pickupPoint;
+    var sid = searching ? (activeTrip.service && activeTrip.service.id) : (selectedRideType && selectedRideType.id);
+    var q = "?lat=" + from.lat + "&lng=" + from.lng + (sid ? "&service_id=" + sid : "");
     api("/ride/nearby-drivers" + q).then(function (r) {
       carsBusy = false;
       var b = r.body || {};
@@ -1735,7 +1739,7 @@
   function clearTripMarkers() { tripMarkers.forEach(removeMapMarker); tripMarkers = []; }
   function drawTripMap(trip) {
     if (!rideMap) return;
-    clearCars();
+    if (trip.status !== "searching") clearCars();
     var pts = [];
     if (!pickupMarker && trip.pickup && trip.pickup.lat != null) { var a = createMapMarker({ lat: Number(trip.pickup.lat), lng: Number(trip.pickup.lng) }, "pickup"); if (a) tripMarkers.push(a); }
     if (!dropoffMarker && trip.dropoff && trip.dropoff.lat != null) { var b = createMapMarker({ lat: Number(trip.dropoff.lat), lng: Number(trip.dropoff.lng) }, "dropoff"); if (b) tripMarkers.push(b); }

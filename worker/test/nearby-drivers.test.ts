@@ -63,4 +63,8 @@ assert.ok(rides.includes('"/ride/nearby-drivers"') && rides.includes("...mw"));
 assert.ok(admin.includes("nearby-drivers-settings") && admin.includes('guard("ride_order edit")'));
 assert.equal(admin.includes("z.coerce.boolean()"), false, "the string 'false' would read as true");
 
+// Cars stay on the map while "Finding your driver" is showing, on the web app and in the mobile app.
+assert.match(read("../public/app/app.js"), /activeTrip\.status === "searching"/);
+assert.match(read("../../apps/drop/lib/screens/PassengerHomeScreen.dart"), /bool get _searchingNow/);
+
 console.log("nearby-drivers: all checks passed");
