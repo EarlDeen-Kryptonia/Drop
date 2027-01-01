@@ -5,7 +5,8 @@ import { withDb } from "../db";
 import { audit, guard } from "../lib/permissions";
 import { readBody, validationFailed } from "../lib/legacy";
 import { decryptValue, encryptValue } from "../lib/crypto";
-import { DEFAULT_MAPBOX_STYLE, mapSettings } from "../lib/maps";
+import { DEFAULT_MAPBOX_STYLE, mapSettings, placesCountry } from "../lib/maps";
+import { mapboxHits, mapboxSearchUrl } from "../lib/place-search";
 import { etaSettings } from "../lib/eta";
 
 export const mapRoutes = new Hono<AppEnv>();
@@ -115,8 +116,15 @@ mapRoutes.post("/admin/map-settings/test", ...guard("map_settings edit"), async 
     if (!response.ok) return c.json({ message: response.status === 401 || response.status === 403 ? "Mapbox rejected this token or it cannot read the selected style." : "Mapbox returned HTTP " + response.status + "." }, 422);
     const testedAt = new Date().toISOString();
     await saveSetting(db, "mapbox_public_token_verified_at", testedAt);
-    await audit(c, "map_settings", "mapbox_connection_test", { success: true, style_uri: styleUri });
-    return c.json({ message: "Mapbox connection successful.", tested_at: testedAt });
+    // The same token also has to work for place search, which uses a different Mapbox service than the map itself.
+    let search = "";
+    try {
+      const sr = await fetch(mapboxSearchUrl(token, "Lokoja", { lat: 7.78, lng: 6.73 }, await placesCountry(db)), { signal: AbortSignal.timeout(4000) });
+      const n = sr.ok ? mapboxHits(await sr.json()).length : -1;
+      search = sr.ok ? (n > 0 ? " Place search works (" + n + " places found for a test search)." : " Place search answered but found nothing for a test search.") : " Place search is NOT working: Mapbox returned HTTP " + sr.status + " for this token, so addresses will fall back to OpenStreetMap.";
+    } catch { search = " Place search could not be tested."; }
+    await audit(c, "map_settings", "mapbox_connection_test", { success: true, style_uri: styleUri, place_search: search.trim() });
+    return c.json({ message: "Mapbox connection successful." + search, tested_at: testedAt });
   } catch {
     await audit(c, "map_settings", "mapbox_connection_test", { success: false });
     return c.json({ message: "Could not reach Mapbox. Check the Worker network and try again." }, 503);

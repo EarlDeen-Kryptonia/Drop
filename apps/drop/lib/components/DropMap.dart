@@ -342,6 +342,20 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
   double _top(BuildContext c) => MediaQuery.paddingOf(c).top + widget.topInset;
   double _bottom(BuildContext c) => MediaQuery.paddingOf(c).bottom + widget.bottomInset + 8;
 
+  /// The Mapbox Standard style has switches for business, place and road labels. Turn them on explicitly so the
+  /// map shows the same names Mapbox's own map does. Other styles ignore this.
+  Future<void> _showStandardLabels() async {
+    final map = _mapbox;
+    if (map == null || !widget.mapboxStyleUri.contains('/standard')) return;
+    try {
+      for (final key in const ['showPointOfInterestLabels', 'showPlaceLabels', 'showRoadLabels']) {
+        await map.style.setStyleImportConfigProperty('basemap', key, true);
+      }
+    } catch (_) {
+      // Labels are a nicety; never fail the map over them.
+    }
+  }
+
   Future<void> _applyMapboxOrnaments() async {
     final map = _mapbox;
     if (map == null || !mounted) return;
@@ -608,6 +622,7 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
     onStyleLoadedListener: (_) {
       final first = _mbPoints == null;
       _mapboxStyleReady = true;
+      _showStandardLabels();
       if (first) { _syncMapboxAnnotations(); } else { _recreateMapboxAnnotations(); }
     },
     onCameraChangeListener: (event) {
