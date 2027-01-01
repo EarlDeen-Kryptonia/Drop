@@ -235,9 +235,14 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
   bool _carsBusy = false;
   bool _carsOff = false;
 
+  /// True while "Finding your driver" is on screen: the cars around the pickup stay visible until a driver accepts.
+  bool get _searchingNow => phase == _Phase.trip && ride?['status'] == 'searching';
+
   Future<void> _loadCars() async {
-    final p = pickup;
-    final looking = phase == _Phase.plan || phase == _Phase.choose;
+    final searching = _searchingNow;
+    final rp = searching ? _m(ride!['pickup']) : null;
+    final p = searching ? LatLng(_d(rp!['lat']), _d(rp['lng'])) : pickup;
+    final looking = searching || phase == _Phase.plan || phase == _Phase.choose;
     if (!mounted || _carsBusy || _carsOff) return;
     if (!looking || p == null) {
       if (_cars.isNotEmpty) setState(() => _cars = []);
@@ -246,7 +251,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     if (WidgetsBinding.instance.lifecycleState != null && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     _carsBusy = true;
     try {
-      final r = await RideApi.nearbyDrivers(p.latitude, p.longitude, serviceId: phase == _Phase.choose ? selectedType : homeType);
+      final r = await RideApi.nearbyDrivers(p.latitude, p.longitude, serviceId: searching ? (_m(ride!['service'])['id'] as num?)?.toInt() : (phase == _Phase.choose ? selectedType : homeType));
       if (!mounted) return;
       if (r['enabled'] == false) {
         // An admin switched it off: stop asking for a while.
@@ -1243,7 +1248,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
         }
       }
     }
-    if (phase == _Phase.plan || phase == _Phase.choose) {
+    if (phase == _Phase.plan || phase == _Phase.choose || _searchingNow) {
       for (final c in _cars) {
         final id = c['id'].toString();
         out.add(DropMarker(id: 'car-$id', title: '', color: Colors.blueGrey, point: LatLng(_d(c['lat']), _d(c['lng'])), iconKey: c['map_icon']?.toString() ?? 'car', heading: _carHeading[id] ?? 0, glide: true));
