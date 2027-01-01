@@ -22,6 +22,19 @@ async function mapboxToken(db: Client, env: Bindings): Promise<string> {
   try { return await decryptValue(encrypted, env.SETTINGS_ENCRYPTION_KEY); } catch { return ""; }
 }
 
+/** The Mapbox token for server-side place search, only when Mapbox is enabled and its token passed the admin test. Otherwise "". */
+export async function mapboxSearchToken(db: Client, env: Bindings): Promise<string> {
+  const token = await mapboxToken(db, env);
+  if (!token.startsWith("pk.") || !(await flag(db, "mapbox_enabled"))) return "";
+  return (await text(db, "mapbox_public_token_verified_at", "")) ? token : "";
+}
+
+/** Two-letter country the place search is limited to (Nigeria unless an admin saved another). */
+export async function placesCountry(db: Client): Promise<string> {
+  const v = (await text(db, "places_country", "ng")).trim().toLowerCase();
+  return /^[a-z]{2}$/.test(v) ? v : "ng";
+}
+
 /** Mapbox activates only when enabled and its saved public token has passed the admin connection test. */
 export async function mapSettings(db: Client, env: Bindings) {
   const raw = await text(db, "map_provider", "auto");

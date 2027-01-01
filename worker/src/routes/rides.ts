@@ -138,7 +138,7 @@ rideRoutes.get("/ride/nearby-drivers", ...mw, async (c) => {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return validationFailed(c, { location: ["Location is missing."] });
   const sid = Number(c.req.query("service_id"));
   const r = await nearbyCars(c.get("db"), { lat, lng, serviceId: Number.isInteger(sid) && sid > 0 ? sid : null });
-  return c.json({ status: true, enabled: r.enabled, refresh_seconds: 5, drivers: r.cars });
+  return c.json({ status: true, enabled: r.enabled, refresh_seconds: 5, radius_m: r.radius_m, drivers: r.cars });
 });
 
 /** Passenger-visible route-stop limit. Zero disables additional stops. */

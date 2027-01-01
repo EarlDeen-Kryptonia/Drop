@@ -28,6 +28,33 @@ class DropMarker {
   const DropMarker({required this.id, required this.point, this.title = '', this.color = Colors.red, this.iconKey, this.heading = 0, this.glide = false});
 }
 
+/// A soft ring on the map, e.g. the area drivers are searched in. Radius is in metres.
+class DropRing {
+  final ll.LatLng center;
+  final double meters;
+  const DropRing(this.center, this.meters);
+
+  /// The ring as a closed polygon, for renderers that only draw shapes.
+  List<ll.LatLng> points([int n = 72]) {
+    const earth = 6378137.0;
+    final lat = center.latitude * math.pi / 180;
+    final d = meters / earth;
+    return [
+      for (var i = 0; i <= n; i++)
+        ll.LatLng(
+          center.latitude + (d * math.cos(2 * math.pi * i / n)) * 180 / math.pi,
+          center.longitude + (d * math.sin(2 * math.pi * i / n) / math.cos(lat)) * 180 / math.pi,
+        ),
+    ];
+  }
+
+  @override
+  bool operator ==(Object other) => other is DropRing && other.center == center && other.meters == meters;
+
+  @override
+  int get hashCode => Object.hash(center, meters);
+}
+
 class DropMapController {
   _DropMapState? _state;
   void animateTo(ll.LatLng point, {double zoom = 17}) => _state?._animateTo(point, zoom);
@@ -46,6 +73,9 @@ class DropMap extends StatefulWidget {
   final String mapboxDarkStyleUri;
   final bool showRegionBorders;
   final List<List<ll.LatLng>> regionBoundaries;
+
+  /// Optional soft ring (Mapbox, Google and OpenStreetMap maps).
+  final DropRing? ring;
   final ll.LatLng initialCenter;
   final double initialZoom;
   final List<DropMarker> markers;
@@ -74,6 +104,7 @@ class DropMap extends StatefulWidget {
     this.mapboxDarkStyleUri = '',
     this.showRegionBorders = false,
     this.regionBoundaries = const [],
+    this.ring,
     this.initialZoom = 17,
     this.markers = const [],
     this.routePoints = const [],
@@ -107,6 +138,8 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
   mb.PolylineAnnotation? _mbLine;
   String _mbLineSig = '';
   String _mbRegionSig = '';
+  mb.PolygonAnnotation? _mbRing;
+  String _mbRingSig = '';
   int _mbGen = 0; // bumped when annotations are dropped, so a pass that was running keeps nothing from the old style
   bool _mbSyncing = false;
   bool _mbDirty = false;
@@ -201,7 +234,7 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
     _syncGlides();
     if (_isMapLibre && _mapLibreStyleReady && (old.markers != widget.markers || old.routePoints != widget.routePoints)) _syncMapLibreMarkers();
     if (widget.provider == 'mapbox' && _mapboxStyleReady &&
-        (old.markers != widget.markers || old.routePoints != widget.routePoints || old.regionBoundaries != widget.regionBoundaries || old.showRegionBorders != widget.showRegionBorders)) {
+        (old.markers != widget.markers || old.routePoints != widget.routePoints || old.regionBoundaries != widget.regionBoundaries || old.showRegionBorders != widget.showRegionBorders || old.ring != widget.ring)) {
       _syncMapboxAnnotations();
     }
     if (old.provider != widget.provider) {
@@ -400,6 +433,8 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
     _mbLine = null;
     _mbLineSig = '';
     _mbRegionSig = '';
+    _mbRing = null;
+    _mbRingSig = '';
   }
 
   /// One pass at a time. A call that arrives while a pass is running asks for one more pass, so passes never overlap.
@@ -436,6 +471,8 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
       if (regionSig != _mbRegionSig) {
         _mbRegionSig = regionSig;
         await polygons.deleteAll();
+        _mbRing = null; // deleteAll took the ring with it
+        _mbRingSig = '';
         if (widget.showRegionBorders) {
           for (final ring in widget.regionBoundaries) {
             if (ring.length < 4) continue;
@@ -448,6 +485,26 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
               fillOutlineColor: const Color(0xFF1769AA).toARGB32(),
             ));
           }
+        }
+      }
+
+      // Soft ring (the search area): one polygon, redrawn only when it moves or changes size.
+      final r = widget.ring;
+      final ringSig = r == null ? '' : '${r.center.latitude.toStringAsFixed(5)},${r.center.longitude.toStringAsFixed(5)},${r.meters.round()}';
+      if (ringSig != _mbRingSig) {
+        _mbRingSig = ringSig;
+        final old = _mbRing;
+        _mbRing = null;
+        if (old != null) await polygons.delete(old);
+        if (r != null) {
+          final created = await polygons.create(mb.PolygonAnnotationOptions(
+            geometry: mb.Polygon(coordinates: [r.points().map((p) => mb.Position(p.longitude, p.latitude)).toList()]),
+            fillColor: const Color(0xFFE8470F).toARGB32(),
+            fillOpacity: 0.10,
+            fillOutlineColor: const Color(0xFFE8470F).toARGB32(),
+          ));
+          if (gen != _mbGen) return;
+          _mbRing = created;
         }
       }
 
@@ -614,6 +671,17 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
     onCameraMove: (p) => _moved(ll.LatLng(p.target.latitude, p.target.longitude)),
     onCameraIdle: () => widget.onIdle?.call(_center),
     polylines: _googlePolylines(),
+    circles: {
+      if (widget.ring != null)
+        g.Circle(
+          circleId: const g.CircleId('ring'),
+          center: g.LatLng(widget.ring!.center.latitude, widget.ring!.center.longitude),
+          radius: widget.ring!.meters,
+          fillColor: const Color(0xFFE8470F).withValues(alpha: 0.10),
+          strokeColor: const Color(0xFFE8470F),
+          strokeWidth: 2,
+        ),
+    },
     markers: {for (final m in widget.markers) _googleMarker(m)},
   );
 
@@ -646,6 +714,7 @@ class _DropMapState extends State<DropMap> with SingleTickerProviderStateMixin {
           ? ColorFiltered(colorFilter: const ColorFilter.matrix(_osmDarkMatrix), child: fm.TileLayer(urlTemplate: widget.tileUrl, userAgentPackageName: 'com.kryptonia.drop'))
           : fm.TileLayer(urlTemplate: widget.tileUrl, userAgentPackageName: 'com.kryptonia.drop'),
       if (widget.routePoints.length > 1) fm.PolylineLayer(polylines: [fm.Polyline(points: widget.routePoints, strokeWidth: 5, color: const Color(0xFF1A73E8), strokeCap: StrokeCap.round, strokeJoin: StrokeJoin.round)]),
+      if (widget.ring != null) fm.CircleLayer(circles: [fm.CircleMarker(point: widget.ring!.center, radius: widget.ring!.meters, useRadiusInMeter: true, color: const Color(0xFFE8470F).withValues(alpha: 0.10), borderColor: const Color(0xFFE8470F), borderStrokeWidth: 2)]),
       fm.MarkerLayer(markers: [for (final m in widget.markers)
         if (m.iconKey != null && _icons[m.iconKey!] != null) fm.Marker(point: _poseOf(m).point, width: VehicleIcons.logical, height: VehicleIcons.logical, alignment: Alignment.center, child: Transform.rotate(angle: _poseOf(m).heading * math.pi / 180, child: Image.memory(_icons[m.iconKey!]!, gaplessPlayback: true)))
         else fm.Marker(point: m.point, width: 44, height: 44, alignment: Alignment.topCenter, child: Icon(Icons.location_pin, color: m.color, size: 40))]),

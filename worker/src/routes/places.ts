@@ -6,7 +6,8 @@ import type { MiddlewareHandler } from "hono";
 import { parseSessionCookie, validateSession } from "../lib/web-session";
 import { readBody, validationFailed } from "../lib/legacy";
 import { haversineKm } from "../lib/routing";
-import { mapSettings } from "../lib/maps";
+import { mapSettings, mapboxSearchToken, placesCountry } from "../lib/maps";
+import { mapboxHits, mapboxSearchUrl, mergeHits, type Hit } from "../lib/place-search";
 
 /** Place search and the passenger's saved places (Home, Work, others). */
 export const placeRoutes = new Hono<AppEnv>();
@@ -26,16 +27,28 @@ const requireWebOrBearer: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
-type Hit = { title: string; subtitle: string; lat: number; lng: number; distance_km: number | null };
-
-/** Search for a place near the passenger. Google Places when Google is the active map, otherwise OpenStreetMap (Nominatim). */
+/**
+ * Search for a place near the passenger. Mapbox Search when Mapbox is the active map, Google Places when Google is, and OpenStreetMap
+ * (Nominatim) to fill any gaps. Each provider that fails or finds nothing is skipped, so search never just stops working.
+ */
 placeRoutes.get("/places/search", withDb, requireWebOrBearer, async (c) => {
   const q = String(c.req.query("q") ?? "").trim().slice(0, 120);
   const lat = Number(c.req.query("lat")), lng = Number(c.req.query("lng"));
   const near = Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) ? { lat, lng } : null;
   if (q.length < 2) return c.json({ data: [] });
   const s = await mapSettings(c.get("db"), c.env);
-  let hits: Hit[] | null = null;
+  const lists: Hit[][] = [];
+
+  // Mapbox first when it is the active, tested provider: streets, addresses and places as people type.
+  if (s.active === "mapbox") {
+    const token = await mapboxSearchToken(c.get("db"), c.env);
+    if (token) {
+      try {
+        const res = await fetch(mapboxSearchUrl(token, q, near, await placesCountry(c.get("db"))), { signal: AbortSignal.timeout(3500) });
+        if (res.ok) lists.push(mapboxHits(await res.json()));
+      } catch { /* fall through to the next provider */ }
+    }
+  }
 
   if (s.active === "google" && c.env.GOOGLE_MAPS_SERVER_KEY) {
     try {
@@ -51,18 +64,19 @@ placeRoutes.get("/places/search", withDb, requireWebOrBearer, async (c) => {
       });
       if (res.ok) {
         const j = (await res.json()) as { places?: { displayName?: { text?: string }; formattedAddress?: string; location?: { latitude: number; longitude: number } }[] };
-        hits = (j.places ?? []).filter((p) => p.location).map((p) => ({
+        lists.push((j.places ?? []).filter((p) => p.location).map((p) => ({
           title: p.displayName?.text ?? p.formattedAddress ?? q,
           subtitle: p.formattedAddress ?? "",
           lat: p.location!.latitude,
           lng: p.location!.longitude,
           distance_km: null,
-        }));
+        })));
       }
     } catch { /* fall through to OpenStreetMap */ }
   }
 
-  if (!hits) {
+  // OpenStreetMap fills the gaps: always when nothing else answered, and when the others found fewer than four places.
+  if (lists.reduce((n, l) => n + l.length, 0) < 4) {
     try {
       const view = near ? `&viewbox=${near.lng - 0.4},${near.lat + 0.4},${near.lng + 0.4},${near.lat - 0.4}` : "";
       const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&addressdetails=0&q=${encodeURIComponent(q)}${view}`, {
@@ -71,15 +85,15 @@ placeRoutes.get("/places/search", withDb, requireWebOrBearer, async (c) => {
       });
       if (res.ok) {
         const j = (await res.json()) as { display_name: string; name?: string; lat: string; lon: string }[];
-        hits = j.map((p) => {
+        lists.push(j.map((p) => {
           const parts = p.display_name.split(",").map((x) => x.trim());
           return { title: p.name || parts[0], subtitle: parts.slice(1, 4).join(", "), lat: Number(p.lat), lng: Number(p.lon), distance_km: null };
-        });
+        }));
       }
     } catch { /* no results */ }
   }
 
-  const out = (hits ?? []).map((h) => ({ ...h, distance_km: near ? Math.round(haversineKm(near, { lat: h.lat, lng: h.lng }) * 10) / 10 : null }));
+  const out = mergeHits(lists).map((h) => ({ ...h, distance_km: near ? Math.round(haversineKm(near, { lat: h.lat, lng: h.lng }) * 10) / 10 : null }));
   if (near) out.sort((a, b) => (a.distance_km ?? 0) - (b.distance_km ?? 0));
   return c.json({ data: out });
 });

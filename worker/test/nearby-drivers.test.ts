@@ -36,9 +36,9 @@ assert.deepEqual(await nearbyMapSettings(fakeDb({ nearby_drivers_map_enabled: 0,
 
 // Switched off, or max 0: no query for cars at all.
 const off = fakeDb({ nearby_drivers_map_enabled: 0 }, [{ id: 1 }]);
-assert.deepEqual(await nearbyCars(off, { lat: 6.5, lng: 3.3 }), { enabled: false, cars: [] });
+assert.deepEqual(await nearbyCars(off, { lat: 6.5, lng: 3.3 }), { enabled: false, cars: [], radius_m: 5000 });
 assert.equal((off as never as { calls: { sql: string }[] }).calls.some((c) => c.sql.includes("app.users")), false);
-assert.deepEqual(await nearbyCars(fakeDb({ nearby_drivers_map_max: 0 }, [{ id: 1 }]), { lat: 6.5, lng: 3.3 }), { enabled: true, cars: [] });
+assert.deepEqual(await nearbyCars(fakeDb({ nearby_drivers_map_max: 0 }, [{ id: 1 }]), { lat: 6.5, lng: 3.3 }), { enabled: true, cars: [], radius_m: 5000 });
 
 // On: only the safe fields come back, positions blurred, heading cleaned.
 const on = fakeDb({}, [
@@ -66,5 +66,10 @@ assert.equal(admin.includes("z.coerce.boolean()"), false, "the string 'false' wo
 // Cars stay on the map while "Finding your driver" is showing, on the web app and in the mobile app.
 assert.match(read("../public/app/app.js"), /activeTrip\.status === "searching"/);
 assert.match(read("../../apps/drop/lib/screens/PassengerHomeScreen.dart"), /bool get _searchingNow/);
+
+// The search area ring: the backend says how wide the area is, and both apps draw it while searching.
+assert.match(read("../src/routes/rides.ts"), /radius_m: r\.radius_m/);
+assert.match(read("../public/app/app.js"), /drawSearchRing\(from/);
+assert.match(read("../../apps/drop/lib/screens/PassengerHomeScreen.dart"), /ring: _searchRing/);
 
 console.log("nearby-drivers: all checks passed");
