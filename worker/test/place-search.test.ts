@@ -32,14 +32,18 @@ assert.equal(merged.some((h) => h.title === "IBB way"), false); // same name as 
 assert.equal(merged.some((h) => h.title === "Philips Computers"), true);
 assert.equal(mergeHits([Array.from({ length: 20 }, (_, i) => H("Place " + i, 7 + i, 6))]).length, 8);
 
-// The request: biased to the passenger, limited to one country, autocomplete on, token last.
+// The request: biased to the passenger, limited to one country, plain first and autocomplete as a second try, token last.
 const u = new URL(mapboxSearchUrl("pk.test", "kingdom heirs", { lat: 7.78, lng: 6.73 }, "ng"));
 assert.equal(u.pathname, "/search/searchbox/v1/forward");
 assert.equal(u.searchParams.get("q"), "kingdom heirs");
 assert.equal(u.searchParams.get("proximity"), "6.73,7.78");
 assert.equal(u.searchParams.get("country"), "ng");
-assert.equal(u.searchParams.get("auto_complete"), "true");
+assert.equal(u.searchParams.has("auto_complete"), false);
+assert.equal(new URL(mapboxSearchUrl("pk.test", "kin", null, "ng", true)).searchParams.get("auto_complete"), "true");
+assert.match(route0(), /mapboxSearchUrl\(token, q, near, country, true\)/);
 assert.equal(new URL(mapboxSearchUrl("pk.test", "x", null, "ng")).searchParams.has("proximity"), false);
+
+function route0() { return read("../src/routes/places.ts"); }
 
 // Wiring: Mapbox is tried first when it is the active provider, and the others still fill gaps.
 const route = read("../src/routes/places.ts");

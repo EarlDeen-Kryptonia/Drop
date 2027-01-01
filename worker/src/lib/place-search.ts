@@ -43,14 +43,18 @@ export function mergeHits(lists: Hit[][], max = 8): Hit[] {
   return out;
 }
 
-/** The Search Box request for what a person has typed so far. Biased to the passenger, limited to one country. */
-export function mapboxSearchUrl(token: string, q: string, near: { lat: number; lng: number } | null, country: string): string {
+/**
+ * The Search Box request for what a person has typed. Biased to the passenger, limited to one country.
+ * Mapbox's auto_complete mode returns nothing for full business names (a live check for "qube luxury lifestyle" found the place
+ * without it and nothing with it), so the plain request goes first and auto_complete is a second try for half-typed words.
+ */
+export function mapboxSearchUrl(token: string, q: string, near: { lat: number; lng: number } | null, country: string, autoComplete = false): string {
   const u = new URL("https://api.mapbox.com/search/searchbox/v1/forward");
   u.searchParams.set("q", q);
   u.searchParams.set("limit", "8");
   u.searchParams.set("language", "en");
   u.searchParams.set("country", country);
-  u.searchParams.set("auto_complete", "true");
+  if (autoComplete) u.searchParams.set("auto_complete", "true");
   if (near) u.searchParams.set("proximity", `${near.lng},${near.lat}`);
   u.searchParams.set("access_token", token);
   return u.toString();
