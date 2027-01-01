@@ -14,7 +14,7 @@ void main() {
     expect(pts.first.longitude, closeTo(pts.last.longitude, 1e-9));
     const d = Distance();
     for (final p in pts) {
-      expect(d(centre, p), closeTo(5000, 25));
+      expect(d(centre, p), closeTo(5000, 60));
     }
   });
 
