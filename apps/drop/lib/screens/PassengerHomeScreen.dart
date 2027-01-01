@@ -590,24 +590,58 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> with WidgetsB
     });
   }
 
+  /// The map's search box. Uses DROP's place search (Mapbox first), biased to where the map is, and lets the person pick
+  /// from the matches. The phone's own geocoder only finds street addresses, so it is no longer used here.
   Future<bool> _searchPlace() async {
     final q = _search.text.trim();
     if (q.isEmpty) return false;
     FocusScope.of(context).unfocus();
+    const notFound = 'We could not find that place. Try a nearby landmark or move the pin yourself.';
     try {
-      final found = await locationFromAddress(q);
-      if (found.isEmpty) {
-        _say('We could not find that place. Try a nearby landmark or move the pin yourself.');
+      final bias = center;
+      final hits = await DriverApplicationApi.searchPlaces(q, latitude: bias.latitude, longitude: bias.longitude);
+      if (!mounted) return false;
+      if (hits.isEmpty) {
+        _say(notFound);
         return false;
       }
-      final target = LatLng(found.first.latitude, found.first.longitude);
-      center = target;
+      final picked = hits.length == 1 ? hits.first : await _pickPlace(hits);
+      if (picked == null || !mounted) return false;
+      final target = LatLng(_d(picked['lat']), _d(picked['lng']));
+      setState(() => center = target);
       _map.animateTo(target, zoom: 17);
       return true;
     } catch (_) {
-      _say('We could not find that place. Try a nearby landmark or move the pin yourself.');
+      _say(notFound);
       return false;
     }
+  }
+
+  Future<Map<String, dynamic>?> _pickPlace(List<Map<String, dynamic>> hits) {
+    return showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * 0.6),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final h in hits)
+                ListTile(
+                  key: ValueKey('place-hit-${h['title']}'),
+                  leading: const Icon(Icons.place_outlined),
+                  title: Text('${h['title']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text('${h['subtitle'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: h['distance_km'] == null ? null : Text('${h['distance_km']} km'),
+                  onTap: () => Navigator.pop(c, h),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   /// "Enter your route": search, Suggested and Saved places. Choosing a place goes straight to prices.

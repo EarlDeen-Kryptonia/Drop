@@ -48,4 +48,13 @@ assert.match(route, /mapboxSearchToken/);
 assert.match(route, /nominatim\.openstreetmap\.org/);
 assert.match(route, /mergeHits\(lists\)/);
 
+// The route says which provider answered, the admin connection test checks place search, and the map's own search box
+// uses DROP's place search instead of the phone's street-address geocoder.
+assert.match(route, /sources\.mapbox = "http_"/);
+assert.match(read("../src/routes/maps.ts"), /Place search is NOT working/);
+const home = read("../../apps/drop/lib/screens/PassengerHomeScreen.dart");
+assert.match(home, /DriverApplicationApi\.searchPlaces\(q, latitude: bias\.latitude/);
+assert.doesNotMatch(home, /locationFromAddress/);
+assert.match(read("../../apps/drop/lib/components/DropMap.dart"), /setStyleImportConfigProperty\('basemap', key, true\)/);
+
 console.log("place-search: all checks passed");

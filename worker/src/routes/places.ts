@@ -38,15 +38,18 @@ placeRoutes.get("/places/search", withDb, requireWebOrBearer, async (c) => {
   if (q.length < 2) return c.json({ data: [] });
   const s = await mapSettings(c.get("db"), c.env);
   const lists: Hit[][] = [];
+  const sources: Record<string, string> = {};
 
   // Mapbox first when it is the active, tested provider: streets, addresses and places as people type.
   if (s.active === "mapbox") {
     const token = await mapboxSearchToken(c.get("db"), c.env);
-    if (token) {
+    if (!token) sources.mapbox = "no_token";
+    else {
       try {
         const res = await fetch(mapboxSearchUrl(token, q, near, await placesCountry(c.get("db"))), { signal: AbortSignal.timeout(3500) });
-        if (res.ok) lists.push(mapboxHits(await res.json()));
-      } catch { /* fall through to the next provider */ }
+        if (res.ok) { const found = mapboxHits(await res.json()); lists.push(found); sources.mapbox = "ok:" + found.length; }
+        else sources.mapbox = "http_" + res.status;
+      } catch { sources.mapbox = "error"; }
     }
   }
 
@@ -95,7 +98,7 @@ placeRoutes.get("/places/search", withDb, requireWebOrBearer, async (c) => {
 
   const out = mergeHits(lists).map((h) => ({ ...h, distance_km: near ? Math.round(haversineKm(near, { lat: h.lat, lng: h.lng }) * 10) / 10 : null }));
   if (near) out.sort((a, b) => (a.distance_km ?? 0) - (b.distance_km ?? 0));
-  return c.json({ data: out });
+  return c.json({ data: out, sources });
 });
 
 const placeBody = (b: Record<string, unknown>) => {
