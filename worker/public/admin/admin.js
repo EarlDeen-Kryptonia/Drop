@@ -104,6 +104,7 @@
     { id: "order-ride", label: "Order Ride", group: "Operations", perm: "ride_order list", render: pageOrderRide },
     { id: "route-stops", label: "Route stops", group: "Operations", perm: "ride_order list", render: pageRouteStops },
     { id: "cancellations", label: "Cancellations", group: "Operations", perm: "ride_order list", render: pageCancellations },
+    { id: "known-places", label: "DROP Places", group: "Operations", perm: "known_places list", render: pageKnownPlaces },
     { id: "nearby-cars", label: "Nearby cars on map", group: "Operations", perm: "ride_order list", render: pageNearbyCars },
     { id: "brand", label: "Brand & web app", group: "System", perm: "brand list", render: pageBrand },
     { id: "push", label: "Push notifications", group: "System", perm: "push_settings list", render: pagePush },
@@ -461,6 +462,101 @@
         }
         root.appendChild(card);
       });
+      root.appendChild(out);
+      if (!editable) root.appendChild(h("p", { class: "muted", text: "You have view-only access here." }));
+    });
+  }
+
+  // ---------- DROP Places: places that map search cannot find ----------
+  var placeStatus = "approved";
+  function pageKnownPlaces(root) {
+    loading(root);
+    api("GET", "/admin/known-places?status=" + placeStatus).then(function (r) {
+      var d = r.body && r.body.data;
+      root.textContent = "";
+      root.appendChild(head("DROP Places", "Hotels, lounges, restaurants, shops and landmarks that map search cannot find or places in the wrong spot. Search shows these first."));
+      if (!r.ok || !d) { root.appendChild(h("p", { class: "msg err", text: errText(r) })); return; }
+      if (d.not_ready) root.appendChild(h("p", { class: "msg", text: "DROP Places is not switched on yet. It appears here once the update has been applied." }));
+      var editable = can("known_places edit"), adder = can("known_places add");
+      var out = h("p", { class: "msg", "aria-live": "polite" });
+      var counts = d.counts || {};
+      var tabs = h("div", { class: "row" });
+      [["approved", "Live"], ["pending", "Waiting for you"], ["hidden", "Hidden"], ["rejected", "Rejected"]].forEach(function (t) {
+        var b = h("button", { text: t[1] + " (" + (counts[t[0]] || 0) + ")", class: t[0] === placeStatus ? "small" : "small ghost" });
+        b.addEventListener("click", function () { placeStatus = t[0]; pageKnownPlaces(root); });
+        tabs.appendChild(b);
+      });
+      root.appendChild(tabs);
+
+      function kindSelect(v) {
+        var s = h("select", { "aria-label": "Type" });
+        d.kinds.forEach(function (k) { s.appendChild(h("option", { value: k, text: k })); });
+        s.value = v || "other"; return s;
+      }
+
+      if (adder) {
+        var n = h("input", { type: "text", maxlength: "120", placeholder: "Name, e.g. Qube luxury lifestyle", "aria-label": "Name" });
+        var k = kindSelect("business");
+        var loc = h("input", { type: "text", maxlength: "300", placeholder: "Pin 7.7933, 6.7269 or plus code QPVG+8QM or map link", "aria-label": "Location" });
+        var al = h("input", { type: "text", maxlength: "300", placeholder: "Other names (separate with ;)", "aria-label": "Other names" });
+        var ad = h("input", { type: "text", maxlength: "200", placeholder: "Street or address (optional)", "aria-label": "Address" });
+        var ar = h("input", { type: "text", maxlength: "80", placeholder: "Area, e.g. Lokoja", "aria-label": "Area" });
+        var add = h("button", { text: "Add place", class: "small" });
+        add.addEventListener("click", function () {
+          add.disabled = true;
+          api("POST", "/admin/known-places", { name: n.value.trim(), kind: k.value, location: loc.value.trim(), aliases: al.value, address: ad.value.trim(), area: ar.value.trim() }).then(function (y) {
+            add.disabled = false;
+            if (y.ok) { toast("Added"); pageKnownPlaces(root); } else msg(out, errText(y));
+          });
+        });
+        root.appendChild(h("div", { class: "card" }, h("h3", { text: "Add a place" }),
+          h("p", { class: "muted", text: "Tip: in a map app, drop a pin on the right building and copy its plus code (for example QPVG+8QM) or its coordinates." }),
+          h("div", { class: "row" }, n, k), h("div", { class: "row" }, loc), h("div", { class: "row" }, al, ad, ar), h("div", { class: "row" }, add)));
+
+        var csv = h("textarea", { rows: "5", placeholder: "name,type,location,other names,address,area\nQube luxury lifestyle,lounge,QPVG+8QM,Qube,Ibb Way,Lokoja", "aria-label": "Places to import", style: "width:100%" });
+        var imp = h("button", { text: "Import", class: "small" });
+        imp.addEventListener("click", function () {
+          imp.disabled = true;
+          api("POST", "/admin/known-places/import", { csv: csv.value }).then(function (y) {
+            imp.disabled = false;
+            if (y.ok) { toast(y.body.message); if (y.body.skipped && y.body.skipped.length) msg(out, "Skipped: " + y.body.skipped.join(" | ")); else pageKnownPlaces(root); } else msg(out, errText(y));
+          });
+        });
+        root.appendChild(h("div", { class: "card" }, h("h3", { text: "Import many" }),
+          h("p", { class: "muted", text: "One place per line: name, type, location, other names, address, area. Types: " + d.kinds.join(", ") + "." }), csv, h("div", { class: "row" }, imp)));
+      }
+
+      var list = h("div", { class: "card" }, h("h3", { text: placeStatus === "pending" ? "Named by passengers and drivers" : "Places" }));
+      if (!d.places.length) list.appendChild(h("p", { class: "muted", text: "Nothing here." }));
+      d.places.forEach(function (x) {
+        var name = h("input", { type: "text", value: x.name, maxlength: "120", "aria-label": "Name" });
+        var kind = kindSelect(x.kind);
+        var loc = h("input", { type: "text", value: Number(x.lat).toFixed(6) + ", " + Number(x.lng).toFixed(6), "aria-label": "Location" });
+        var alt = h("input", { type: "text", value: (x.aliases || []).join("; "), placeholder: "Other names", "aria-label": "Other names" });
+        var by = x.source === "admin" || x.source === "import" ? "" : "Named by " + ([x.by_first, x.by_last].filter(Boolean).join(" ") || "a " + x.source) + ". ";
+        var row = h("div", { class: "card" }, h("div", { class: "row" }, name, kind), h("div", { class: "row" }, loc), h("div", { class: "row" }, alt),
+          h("div", { class: "muted", text: by + (x.address || "") + (x.area ? " " + x.area : "") }));
+        if (editable) {
+          var btns = h("div", { class: "row" });
+          function act(label, status) {
+            var b = h("button", { text: label, class: "small" });
+            b.addEventListener("click", function () {
+              b.disabled = true;
+              var body = { name: name.value.trim(), kind: kind.value, location: loc.value.trim(), aliases: alt.value };
+              if (status) body.status = status;
+              api("PUT", "/admin/known-places/" + x.id, body).then(function (y) {
+                if (y.ok) { toast(status ? "Done" : "Saved"); if (status) pageKnownPlaces(root); else b.disabled = false; } else { b.disabled = false; msg(out, errText(y)); }
+              });
+            });
+            btns.appendChild(b);
+          }
+          if (placeStatus === "pending") { act("Approve", "approved"); act("Reject", "rejected"); }
+          else { act("Save"); act(placeStatus === "approved" ? "Hide" : "Show again", placeStatus === "approved" ? "hidden" : "approved"); }
+          row.appendChild(btns);
+        }
+        list.appendChild(row);
+      });
+      root.appendChild(list);
       root.appendChild(out);
       if (!editable) root.appendChild(h("p", { class: "muted", text: "You have view-only access here." }));
     });

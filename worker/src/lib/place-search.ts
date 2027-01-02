@@ -1,5 +1,5 @@
 // Place search helpers: the Mapbox Search Box response parser, and the merge that joins several providers' answers.
-export type Hit = { title: string; subtitle: string; lat: number; lng: number; distance_km: number | null };
+export type Hit = { title: string; subtitle: string; lat: number; lng: number; distance_km: number | null; kind?: string; known?: boolean };
 
 type MapboxFeature = {
   geometry?: { coordinates?: [number, number] };
